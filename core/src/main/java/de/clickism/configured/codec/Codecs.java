@@ -1,0 +1,356 @@
+/*
+ * Copyright 2026 Clickism
+ * Released under the GNU General Public License 3.0.
+ * See LICENSE.md for details.
+ */
+
+package de.clickism.configured.codec;
+
+import org.jetbrains.annotations.NotNull;
+
+import java.util.*;
+import java.util.function.Function;
+
+/**
+ * Built-in {@link Codec} instances for common types,
+ * including primitives, wrappers, {@link String}, {@link UUID}, and {@link Enum} types.
+ * <p>
+ * Also provides factory methods for {@link List}, {@link Set}, and {@link Map}
+ * codecs based on element/key/value codecs.
+ */
+public interface Codecs {
+
+    /**
+     * Codec for {@link String} values.
+     */
+    Codec<String> STRING = Codec.of(
+        raw -> {
+            if (raw instanceof String s) return s;
+            throw expected("String", raw);
+        },
+        value -> value
+    );
+
+    /**
+     * Codec for {@link Boolean} values.
+     */
+    Codec<Boolean> BOOLEAN = Codec.of(
+        raw -> {
+            if (raw instanceof Boolean b) return b;
+            throw expected("Boolean", raw);
+        },
+        value -> value
+    );
+
+    /**
+     * Codec for {@link Byte} values.
+     */
+    Codec<Byte> BYTE = numberCodec("Byte", Number::byteValue);
+
+    /**
+     * Codec for {@link Short} values.
+     */
+    Codec<Short> SHORT = numberCodec("Short", Number::shortValue);
+
+    /**
+     * Codec for {@link Integer} values.
+     */
+    Codec<Integer> INT = numberCodec("Integer", Number::intValue);
+
+    /**
+     * Codec for {@link Long} values.
+     */
+    Codec<Long> LONG = numberCodec("Long", Number::longValue);
+
+    /**
+     * Codec for {@link Float} values.
+     */
+    Codec<Float> FLOAT = numberCodec("Float", Number::floatValue);
+
+    /**
+     * Codec for {@link Double} values.
+     */
+    Codec<Double> DOUBLE = numberCodec("Double", Number::doubleValue);
+
+    /**
+     * Codec for {@link Character} values (encoded as single-character strings).
+     */
+    Codec<Character> CHARACTER = Codec.of(
+        raw -> {
+            if (raw instanceof Character c) return c;
+            if (raw instanceof String s && s.length() == 1) return s.charAt(0);
+            throw expected("Character", raw);
+        },
+        String::valueOf
+    );
+
+    /**
+     * Codec for {@link UUID} values (encoded as strings).
+     */
+    Codec<UUID> UUID = STRING.map(
+        java.util.UUID::fromString,
+        java.util.UUID::toString
+    );
+
+    /**
+     * Pass-through codec that accepts and returns raw format values unchanged.
+     */
+    Codec<Object> RAW = Codec.of(raw -> raw, value -> value);
+
+    /**
+     * Creates a codec for an {@link Enum} type.
+     * Encodes constants as their {@link Enum#name()} and decodes strings case-insensitively.
+     *
+     * @param enumClass the enum class
+     * @param <E>       the enum type
+     * @return an enum codec
+     */
+    static <E extends Enum<E>> Codec<E> enumOf(@NotNull Class<E> enumClass) {
+        return Codec.of(
+            raw -> {
+                if (enumClass.isInstance(raw)) {
+                    return enumClass.cast(raw);
+                }
+                if (raw instanceof String name) {
+                    for (E constant : enumClass.getEnumConstants()) {
+                        var constantName = constant.name();
+                        if (constantName.equals(name) || constantName.equalsIgnoreCase(name)) {
+                            return constant;
+                        }
+                    }
+                    throw new CodecException(
+                        "Invalid enum constant '" + name + "' for " + enumClass.getSimpleName()
+                    );
+                }
+                throw expected(enumClass.getSimpleName(), raw);
+            },
+            Enum::name
+        );
+    }
+
+    /**
+     * Creates a codec for a {@link List} using the given element codec.
+     *
+     * @param elementCodec the codec for list elements
+     * @param <E>          the element type
+     * @return a list codec
+     */
+    static <E> Codec<List<E>> listOf(@NotNull Codec<E> elementCodec) {
+        return Codec.of(
+            raw -> {
+                if (!(raw instanceof Collection<?> collection)) {
+                    throw expected("List", raw);
+                }
+                var result = new ArrayList<E>(collection.size());
+                var index = 0;
+                for (var element : collection) {
+                    try {
+                        result.add(elementCodec.decode(element));
+                    } catch (CodecException e) {
+                        throw new CodecException(
+                            "Invalid list element at index " + index + ": " + e.getMessage(), e
+                        );
+                    }
+                    index++;
+                }
+                return result;
+            },
+            list -> {
+                var encoded = new ArrayList<>(list.size());
+                for (var element : list) {
+                    encoded.add(elementCodec.encode(element));
+                }
+                return encoded;
+            }
+        );
+    }
+
+    /**
+     * Creates a codec for a {@link List} using the built-in codec for the given element class.
+     *
+     * @param elementClass the element class
+     * @param <E>          the element type
+     * @return a list codec
+     */
+    static <E> Codec<List<E>> listOf(@NotNull Class<E> elementClass) {
+        return listOf(of(elementClass));
+    }
+
+    /**
+     * Creates a codec for an ordered {@link Set} using the given element codec.
+     *
+     * @param elementCodec the codec for set elements
+     * @param <E>          the element type
+     * @return a set codec
+     */
+    static <E> Codec<Set<E>> setOf(@NotNull Codec<E> elementCodec) {
+        return listOf(elementCodec).map(
+            LinkedHashSet::new,
+            ArrayList::new
+        );
+    }
+
+    /**
+     * Creates a codec for a {@link Set} using the built-in codec for the given element class.
+     *
+     * @param elementClass the element class
+     * @param <E>          the element type
+     * @return a set codec
+     */
+    static <E> Codec<Set<E>> setOf(@NotNull Class<E> elementClass) {
+        return setOf(of(elementClass));
+    }
+
+    /**
+     * Creates a codec for an insertion-ordered {@link Map} using the given key and value codecs.
+     * Supports arbitrary nesting (e.g. maps of maps, maps of lists).
+     *
+     * @param keyCodec   the codec for map keys
+     * @param valueCodec the codec for map values
+     * @param <K>        the key type
+     * @param <V>        the value type
+     * @return a map codec
+     */
+    static <K, V> Codec<Map<K, V>> mapOf(@NotNull Codec<K> keyCodec, @NotNull Codec<V> valueCodec) {
+        return Codec.of(
+            raw -> {
+                if (!(raw instanceof Map<?, ?> map)) {
+                    throw expected("Map", raw);
+                }
+                var result = new LinkedHashMap<K, V>(map.size());
+                for (var entry : map.entrySet()) {
+                    // Decode key
+                    K key;
+                    try {
+                        key = keyCodec.decode(entry.getKey());
+                    } catch (CodecException e) {
+                        throw new CodecException("Invalid map key '" + entry.getKey() + "': " + e.getMessage(), e);
+                    }
+                    // Decode value
+                    V value;
+                    try {
+                        value = valueCodec.decode(entry.getValue());
+                    } catch (CodecException e) {
+                        throw new CodecException("Invalid map value for key '" + key + "': " + e.getMessage(), e);
+                    }
+                    result.put(key, value);
+                }
+                return result;
+            },
+            map -> {
+                var encoded = new LinkedHashMap<>(map.size());
+                for (var entry : map.entrySet()) {
+                    encoded.put(
+                        keyCodec.encode(entry.getKey()),
+                        valueCodec.encode(entry.getValue())
+                    );
+                }
+                return encoded;
+            }
+        );
+    }
+
+    /**
+     * Creates a codec for a {@link Map} using the built-in codecs for the given key and value classes.
+     *
+     * @param keyClass   the key class
+     * @param valueClass the value class
+     * @param <K>        the key type
+     * @param <V>        the value type
+     * @return a map codec
+     */
+    static <K, V> Codec<Map<K, V>> mapOf(@NotNull Class<K> keyClass, @NotNull Class<V> valueClass) {
+        return mapOf(of(keyClass), of(valueClass));
+    }
+
+    /**
+     * Returns the built-in codec for the specified class (primitives, wrappers, {@link String},
+     * {@link UUID}, and {@link Enum} types).
+     *
+     * @param clazz the target class
+     * @param <T>   the target type
+     * @return the matching codec
+     * @throws IllegalArgumentException if no built-in codec exists for the given class
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static <T> Codec<T> of(@NotNull Class<T> clazz) {
+        if (clazz == String.class) return (Codec<T>) STRING;
+        if (clazz == Boolean.class || clazz == boolean.class) return (Codec<T>) BOOLEAN;
+        if (clazz == Byte.class || clazz == byte.class) return (Codec<T>) BYTE;
+        if (clazz == Short.class || clazz == short.class) return (Codec<T>) SHORT;
+        if (clazz == Integer.class || clazz == int.class) return (Codec<T>) INT;
+        if (clazz == Long.class || clazz == long.class) return (Codec<T>) LONG;
+        if (clazz == Float.class || clazz == float.class) return (Codec<T>) FLOAT;
+        if (clazz == Double.class || clazz == double.class) return (Codec<T>) DOUBLE;
+        if (clazz == Character.class || clazz == char.class) return (Codec<T>) CHARACTER;
+        if (clazz == UUID.class) return (Codec<T>) UUID;
+        if (clazz == Object.class) return (Codec<T>) RAW;
+        if (clazz.isEnum()) return (Codec<T>) enumOf((Class<? extends Enum>) clazz);
+        if (Enum.class.isAssignableFrom(clazz) && clazz.getSuperclass() != null && clazz.getSuperclass().isEnum()) {
+            return (Codec<T>) enumOf((Class<? extends Enum>) clazz.getSuperclass());
+        }
+        if (List.class.isAssignableFrom(clazz)) {
+            throw new IllegalArgumentException("Cannot infer element type for List. Use Codecs.listOf(...) instead.");
+        }
+        if (Set.class.isAssignableFrom(clazz)) {
+            throw new IllegalArgumentException("Cannot infer element type for Set. Use Codecs.setOf(...) instead.");
+        }
+        if (Map.class.isAssignableFrom(clazz)) {
+            throw new IllegalArgumentException("Cannot infer key/value types for Map. Use Codecs.mapOf(...) instead.");
+        }
+        throw new IllegalArgumentException("No built-in codec for type: " + clazz.getName());
+    }
+
+    /**
+     * Infers a built-in codec from an example value (i.e: a config option's default value).
+     *
+     * @param example the non-null example value
+     * @param <T>     the target type
+     * @return the inferred codec
+     * @throws IllegalArgumentException if {@code example} is null or has no built-in codec
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static <T> Codec<T> inferredFrom(@NotNull T example) {
+        if (example instanceof Enum<?> enumValue) {
+            return (Codec<T>) enumOf((Class<? extends Enum>) enumValue.getDeclaringClass());
+        }
+        return of((Class<T>) example.getClass());
+    }
+
+    /**
+     * Creates a number codec for the specified type name and converter function.
+     *
+     * @param typeName  the name of the number type (for error messages)
+     * @param converter the function to convert a Number to the target type
+     * @param <N>       the target number type
+     * @return a number codec
+     */
+    private static <N extends Number> Codec<N> numberCodec(
+        String typeName,
+        Function<Number, N> converter
+    ) {
+        return Codec.of(
+            raw -> {
+                if (raw instanceof Number number) {
+                    return converter.apply(number);
+                }
+                throw expected(typeName, raw);
+            },
+            value -> value
+        );
+    }
+
+    /**
+     * Creates a CodecException with a message indicating the expected type and the actual value.
+     *
+     * @param expectedType the expected type as a string
+     * @param actual       the actual value
+     * @return a CodecException with a descriptive message
+     */
+    private static CodecException expected(String expectedType, Object actual) {
+        String actualType = actual == null
+            ? "null"
+            : actual.getClass().getSimpleName();
+        return new CodecException("Expected " + expectedType + ", got " + actualType + " (" + actual + ")");
+    }
+}
