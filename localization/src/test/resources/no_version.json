@@ -1,0 +1,7 @@
+{
+  "user_not_found": "User {username} could not be found.",
+  "configuration_error": "There was an error in the configuration.",
+  "invalid_input": "The input provided is invalid.",
+  "operation_success": "{player} has successfully {action}.",
+  "operation_failed": "Operation failed due to {reason}: {details}."
+}

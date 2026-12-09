@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 Clickism
+ * Copyright 2026 Clickism
  * Released under the GNU General Public License 3.0.
  * See LICENSE.md for details.
  */
@@ -7,135 +7,93 @@
 package de.clickism.configured.localization;
 
 import de.clickism.configured.*;
+import de.clickism.configured.codec.Codecs;
 import de.clickism.configured.format.ConfigFormat;
 import de.clickism.configured.format.ConfigFormatProvider;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
-import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
-import java.util.Collection;
-import java.util.LinkedHashSet;
-import java.util.Set;
+import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.logging.Level;
 import java.util.stream.Collectors;
 
-// TODO: Describe more about the localization system
-// TODO: Add support for capitalization of parameters, i.E: {^user}
-
-// TODO: Simplify updating version mismatches? Just deploy from resource
-
 /**
- * Localization class for managing localized messages.
+ * Manages localized message files backed by {@link Config}, with support for fallback languages,
+ * classpath resource deployment, automatic versioning/merging, nested keys, multiline entries,
+ * and placeholder formatting (including capitalization via {@code ^}, e.g. {@code {^user}}).
  */
 public class Localization {
     private final Function<String, File> fileGenerator;
     private final ConfigFormat format;
-    private final Set<ConfigOption<?>> options = new LinkedHashSet<>();
+    private final Set<String> registeredKeys = new LinkedHashSet<>();
 
     private String parameterFormat = "{%s}";
     private @Nullable String fallbackLanguage;
     private @Nullable String language;
 
-    private Config config;
-    private Config fallbackConfig;
+    private volatile @Nullable Config config;
+    private volatile @Nullable Config fallbackConfig;
 
-    private @Nullable Integer version;
+    private @Nullable Versioning versioning;
+    private DeployPolicy deployPolicy = DeployPolicy.MERGE_ON_UPDATE;
     private @Nullable ResourceProvider resourceProvider;
-    private boolean updateWithNewKeys = false;
 
     /**
-     * Creates a new Localization instance with the specified format and file generator.
+     * Creates a new Localization instance with the given file generator and format.
      *
-     * @param fileGenerator a function that generates a File based on the language code
-     * @param format        the format to use for localization files
+     * @param fileGenerator function mapping a language code to its file on disk
+     * @param format        format used to read and write localization files
      */
-    public Localization(Function<String, File> fileGenerator, ConfigFormat format) {
-        this.format = format;
-        this.fileGenerator = fileGenerator;
+    public Localization(@NotNull Function<String, File> fileGenerator, @NotNull ConfigFormat format) {
+        this.fileGenerator = Objects.requireNonNull(fileGenerator, "fileGenerator must not be null");
+        this.format = Objects.requireNonNull(format, "format must not be null");
+        this.format.separateConfigOptions(false);
     }
 
     /**
-     * Creates a new Localization instance with the given path generator function.
-     * The format will be determined based on the file extension of the path
-     * generated for an empty language code.
-     * <p>
-     * Available formats are:
-     * <ul>
-     *     <li><code>.yml</code> / <code>.yaml</code>: Standard YAML format</li>
-     *     <li><code>.json</code>: Standard JSON format</li>
-     *     <li><code>.jsonc</code>: JSON with comments</li>
-     * </ul>
-     * <p>
-     * <strong>WARNING:</strong> Make sure you have the correct format module (i.E: "configured-yaml")
-     * added to your project to use the desired format.
+     * Creates a new Localization instance, inferring the {@link ConfigFormat} from the file extension
+     * returned by {@code pathGenerator}.
      *
-     * @param pathGenerator a function that generates the path for the localization file based on the language code
+     * @param pathGenerator function mapping a language code to a file path
      * @return a new Localization instance
      * @throws IllegalArgumentException if no format is found for the file extension
      */
-    public static Localization of(Function<String, String> pathGenerator) {
-        ConfigFormat format = ConfigFormatProvider.getFormat(pathGenerator.apply(""),
-                ConfigFormatProvider.getCallerClass());
+    public static Localization of(@NotNull Function<String, String> pathGenerator) {
+        Objects.requireNonNull(pathGenerator, "pathGenerator must not be null");
+        var format = ConfigFormatProvider.getFormat(
+            pathGenerator.apply("en_US"),
+            ConfigFormatProvider.getCallerClass()
+        );
         return of(pathGenerator, format);
     }
 
     /**
-     * Creates a new Localization instance with the given path generator function
-     * and format.
+     * Creates a new Localization instance with the given path generator and format.
      *
-     * @param pathGenerator a function that generates the path for the localization file based on the language code
-     * @param format        the format to use for localization files
+     * @param pathGenerator function mapping a language code to a file path
+     * @param format        format used for localization files
      * @return a new Localization instance
      */
-    public static Localization of(Function<String, String> pathGenerator, ConfigFormat format) {
+    public static Localization of(@NotNull Function<String, String> pathGenerator, @NotNull ConfigFormat format) {
+        Objects.requireNonNull(pathGenerator, "pathGenerator must not be null");
         return new Localization(pathGenerator.andThen(File::new), format);
     }
 
     /**
-     * Sets the fallback language to use.
-     * <p>
-     * If the language file for the fallback language
-     * does not exist, it will not be generated.
-     * <p>
-     * The fallback language will be used when the primary language
-     * file does not contain a translation for a given key.
+     * Sets the active language code.
      *
-     * @param language the language code to use as the fallback language
+     * @param language the language code (e.g. {@code "en_US"})
      * @return this Localization instance
      */
-    public Localization fallbackLanguage(String language) {
-        this.fallbackLanguage = language;
-        return this;
-    }
-
-    /**
-     * Gets the fallback language code.
-     *
-     * @return the fallback language code, or null if not set
-     */
-    public @Nullable String fallbackLanguage() {
-        return fallbackLanguage;
-    }
-
-    /**
-     * Sets the language to use for localization.
-     *
-     * @param language the language code to use
-     * @return this Localization instance
-     */
-    public Localization language(String language) {
+    public Localization language(@Nullable String language) {
         this.language = language;
         return this;
     }
 
     /**
-     * Gets the language code currently set for localization.
+     * Gets the configured language code.
      *
      * @return the language code, or null if not set
      */
@@ -144,353 +102,492 @@ public class Localization {
     }
 
     /**
-     * Sets the version of the localization.
+     * Sets the fallback language code used whenever a key is missing in the primary language.
      *
-     * <p>See {@link Config#version(int)} for more information.</p>
+     * @param language the fallback language code
+     * @return this Localization instance
+     */
+    public Localization fallbackLanguage(@Nullable String language) {
+        this.fallbackLanguage = language;
+        return this;
+    }
+
+    /**
+     * Gets the configured fallback language code.
      *
-     * @param version the version number to set
+     * @return the fallback language code, or null if not set
+     */
+    public @Nullable String fallbackLanguage() {
+        return fallbackLanguage;
+    }
+
+    /**
+     * Sets the {@link Versioning} strategy used when loading and updating language files
+     * (e.g. {@link Versioning#manual(int)}, {@link Versioning#sourceHash()},
+     * {@link Versioning#auto()}, or {@link Versioning#none()}).
+     *
+     * @param versioning the versioning strategy
+     * @return this Localization instance
+     */
+    public Localization versioning(@NotNull Versioning versioning) {
+        this.versioning = Objects.requireNonNull(versioning, "versioning must not be null");
+        return this;
+    }
+
+    /**
+     * Gets the effective {@link Versioning} strategy.
+     * Defaults to {@link Versioning#auto()} when a resource provider is configured,
+     * or {@link Versioning#none()} otherwise.
+     *
+     * @return the effective versioning strategy
+     */
+    public @NotNull Versioning versioning() {
+        if (versioning != null) return versioning;
+        return resourceProvider != null ? Versioning.auto() : Versioning.none();
+    }
+
+    /**
+     * Shorthand for {@code versioning(Versioning.manual(version))}.
+     *
+     * @param version the expected version number
      * @return this Localization instance
      */
     public Localization version(int version) {
-        this.version = version;
-        return this;
+        return versioning(Versioning.manual(version));
     }
 
     /**
-     * Gets the version of the localization.
+     * Gets the configured manual version number, if {@link Versioning#manual(int)} is active.
      *
-     * @return the version number, or null if not set
+     * @return the manual version, or empty
      */
-    public @Nullable Integer version() {
-        return version;
-    }
-
-    private boolean isVersionMismatch() {
-        if (version == null) return false;
-        if (config == null) return false; // No config loaded
-        return config.savedVersion()
-                .map(version -> !version.equals(this.version))
-                .orElse(true); // Mismatch if no version set in the config
+    public Optional<Integer> version() {
+        return versioning().manualVersion();
     }
 
     /**
-     * Registers all keys from the given enum class that implements {@link LocalizationKey}.
-     * <p>
-     * You only need to register keys if you want to update local files with newer keys
-     * when there is a version mismatch.
-     * <p>
-     * For more information, see {@link Localization#updateWithNewKeys(boolean)}.
+     * Sets the {@link DeployPolicy} used when deploying or updating language files from classpath resources.
+     * Defaults to {@link DeployPolicy#MERGE_ON_UPDATE}.
      *
-     * @param enumClass the enum class containing localization keys
-     * @param <T>       the type of the enum, which must implement {@link LocalizationKey}
+     * @param policy the deploy policy
      * @return this Localization instance
      */
-    public <T extends Enum<T> & LocalizationKey> Localization registerKeysFor(Class<T> enumClass) {
-        for (Enum<T> enumConstant : enumClass.getEnumConstants()) {
-            registerKey((LocalizationKey) enumConstant);
-        }
+    public Localization deployPolicy(@NotNull DeployPolicy policy) {
+        this.deployPolicy = Objects.requireNonNull(policy, "policy must not be null");
         return this;
     }
 
     /**
-     * Registers a single localization key.
-     * <p>
-     * You only need to register keys if you want to update local files with newer keys
-     * when there is a version mismatch.
-     * <p>
-     * For more information, see {@link Localization#updateWithNewKeys(boolean)}.
+     * Gets the configured {@link DeployPolicy}.
      *
-     * @param key the localization key to register
+     * @return the deploy policy
+     */
+    public @NotNull DeployPolicy deployPolicy() {
+        return deployPolicy;
+    }
+
+    /**
+     * Configures a classpath resource provider for deploying and updating bundled language files.
+     *
+     * @param clazz         class whose classloader provides the resources
+     * @param pathGenerator function mapping a language code to its classpath path (e.g. {@code lang -> "/locales/" + lang + ".yml"})
      * @return this Localization instance
      */
-    public Localization registerKey(LocalizationKey key) {
-        options.add(new ConfigOption<>(key.key(), key.key(), null));
+    public Localization resourceProvider(@NotNull Class<?> clazz, @NotNull Function<String, String> pathGenerator) {
+        this.resourceProvider = new ResourceProvider(
+            Objects.requireNonNull(clazz, "clazz must not be null"),
+            Objects.requireNonNull(pathGenerator, "pathGenerator must not be null")
+        );
         return this;
     }
 
     /**
-     * Sets whether to update the localization files with new keys.
-     * <p>
-     * <strong>WARNING:</strong> If you set this to true, make sure to register
-     * all localization keys via {@link Localization#registerKeysFor(Class)} for
-     * enums or {@link Localization#registerKey(LocalizationKey)} for individual
-     * keys. Otherwise, this is DESTRUCTIVE and will remove data unregistered for
-     * unregistered keys.
-     * <p>
-     * This will only affect local files that are not deployed from the resource
-     * directory. If the localization files are not local and can be deployed from
-     * the resource directory, they will always be updated with new keys regardless
-     * of this setting.
+     * Configures a classpath resource provider together with a {@link DeployPolicy}.
      *
-     * @param updateWithNewKeys whether to update the localization files with new keys
+     * @param clazz         class whose classloader provides the resources
+     * @param pathGenerator function mapping a language code to its classpath path
+     * @param policy        deployment and update policy
      * @return this Localization instance
      */
-    public Localization updateWithNewKeys(boolean updateWithNewKeys) {
-        this.updateWithNewKeys = updateWithNewKeys;
-        return this;
+    public Localization resourceProvider(
+        @NotNull Class<?> clazz,
+        @NotNull Function<String, String> pathGenerator,
+        @NotNull DeployPolicy policy
+    ) {
+        return deployPolicy(policy).resourceProvider(clazz, pathGenerator);
     }
 
     /**
-     * Loads the localization files (config) based on the configured language and fallback language.
-     * <p>
-     * If the config file for the current language or the fallback language
-     * does not exist, it will be deployed/generated.
-     * <p>
-     * This method will try to load the fallback language if no language is set.
-     * <p>
-     * If no language or fallback language is set, this method will not do
-     * anything.
+     * Sets the {@link String#format} pattern used to build placeholders from parameter names.
+     * Defaults to {@code "{%s}"}.
      *
-     * @return this Localization instance.
-     */
-    public Localization load() {
-        if (language == null) {
-            if (fallbackLanguage == null) {
-                Configured.LOGGER.warning("No language or fallback language set for localization!");
-                return this;
-            }
-            Configured.LOGGER.warning("No language code specified for localization, using fallback language...");
-            language = fallbackLanguage;
-        }
-        config = createLanguageConfig(language);
-        deployOrGenerateLocalizationFile(config, language);
-        if (fallbackLanguage != null && !fallbackLanguage.equals(language)) {
-            fallbackConfig = createLanguageConfig(fallbackLanguage);
-            deployOrGenerateLocalizationFile(fallbackConfig, fallbackLanguage);
-        }
-        return this;
-    }
-
-    private void deployOrGenerateLocalizationFile(@NotNull Config config, @NotNull String language) {
-        if (!config.exists()) {
-            if (resourceProvider != null) {
-                Configured.LOGGER.info("No localization file found for '" + language + "'. Deploying from resource...");
-                deployLocalizationFile(config, language);
-                return;
-            } else {
-                Configured.LOGGER.warning("No localization file found for '" + language + "'. "
-                                          + "But no resource directory set! "
-                                          + "Generating an empty localization file instead.");
-            }
-        }
-        if (updateWithNewKeys) {
-            config.load();
-        } else {
-            config.load(LoadPolicy.IGNORE_VERSION_MISMATCH);
-        }
-        if (isVersionMismatch()) {
-            if (resourceProvider != null) {
-                Configured.LOGGER.info("Version mismatch detected. Deploying from resource directory for '"
-                                       + language + "'...");
-                deployLocalizationFile(config, language);
-            } else {
-                Configured.LOGGER.warning("Version mismatch detected, but no resource directory set! "
-                                          + "Please ensure the localization files are up to date");
-            }
-        }
-    }
-
-    private void deployLocalizationFile(@NotNull Config config, @NotNull String language) {
-        if (resourceProvider == null) return;
-        String path = resourceProvider.pathGenerator.apply(language);
-        if (deploySingleResource(resourceProvider.clazz(), path, fileGenerator.apply(language).getPath())) {
-            config.load(LoadPolicy.IGNORE_VERSION_MISMATCH);
-            if (version != null && config.savedVersion().isEmpty()) {
-                // If the deployed file does not have a version, set it to the current version
-                config.version(version);
-                // Save the config with the new version and preserve unregistered data
-                config.save(SavePolicy.INCLUDE_UNREGISTERED);
-            }
-        } else {
-            config.load(LoadPolicy.IGNORE_VERSION_MISMATCH);
-        }
-    }
-
-    private Config createLanguageConfig(String language) {
-        Config config = Config.of(fileGenerator.apply(language).getPath(), format);
-        if (version != null) {
-            config.version(version);
-        }
-        return config
-                .configureFormat(format -> {
-                    format.separateConfigOptions(false);
-                })
-                .registerAll(options);
-    }
-
-    /**
-     * Retrieves a localized string for the given key with the specified parameters.
-     *
-     * <p>
-     * This method will replace placeholders in the localized string with the
-     * provided parameters in the <strong>exact</strong> order they were specified.
-     * <p>
-     * Example:
-     * <blockquote><pre>
-     * enum Keys implements LocalizationKey {
-     *    {@literal @}Parameters({"user", "attempts"})
-     *     WARN_LOGIN_ATTEMPTS;
-     * }</pre></blockquote>
-     * You can then use this method to get the localized string:
-     * <blockquote><pre>
-     * localization.get(Keys.WARN_LOGIN_ATTEMPTS, "Clickism", 3);
-     * </pre></blockquote>
-     * Which will replace the placeholder <code>{user}</code> with <code>Clickism</code>
-     * and <code>{attempts}</code> with <code>3</code>.
-     *
-     * <p>
-     * If more parameters are provided than there are placeholders in the localized string, the extra parameters will be ignored.
-     * <p>
-     * If too few parameters are provided, the remaining placeholders will not be replaced and will remain in the string.
-     *
-     * @param key    the localization key to retrieve the string for
-     * @param params parameters to replace in the localized string, in the order they appear in the key's parameters
-     * @return the localized string with parameters replaced, or the localization key if no localization available
-     */
-    public String get(LocalizationKey key, Object... params) {
-        String result = getLocalizedString(key);
-        String[] paramNames = key.parameters();
-        for (int i = 0; i < Math.min(params.length, paramNames.length); i++) {
-            Object param = params[i];
-            String paramName = paramNames[i];
-            String placeholder = String.format(parameterFormat, paramName);
-            result = result.replace(placeholder, String.valueOf(param));
-        }
-        return result;
-    }
-
-    /**
-     * Retrieves a localized string for the given key with the specified parameters.
-     * <p>
-     * See {@link Localization#get(LocalizationKey, Object...)} for more information
-     *
-     * @param key    the localization key as a string
-     * @param params parameters to replace in the localized string
-     * @return the localized string with parameters replaced, or the localization key if no localization available
-     */
-    public String get(String key, Object... params) {
-        return get(LocalizationKey.of(key), params);
-    }
-
-    private String getLocalizedString(LocalizationKey key) {
-        if (config == null) {
-            return getFallbackString(key);
-        }
-        String localizedString = getStringOrNull(key, config);
-        if (localizedString != null) {
-            return localizedString;
-        }
-        return getFallbackString(key);
-    }
-
-    private String getFallbackString(LocalizationKey key) {
-        if (fallbackConfig != null) {
-            String string = getStringOrNull(key, fallbackConfig);
-            if (string != null) {
-                return string;
-            }
-        }
-        return key.key();
-    }
-
-    private static @Nullable String getStringOrNull(LocalizationKey key, Config config) {
-        Object value = config.getValue(key.key(), Object.class);
-        if (value == null) return null;
-        if (value instanceof Collection<?> multilineString) {
-            return multilineString.stream()
-                    .map(Object::toString)
-                    .collect(Collectors.joining("\n"));
-        }
-        return value.toString();
-    }
-
-    /**
-     * Sets the resource provider from which localization files can be deployed.
-     * <p>
-     * If you set a resource provider, the localization file(s) for the current
-     * language will be deployed from the resource path generated via the given
-     * path generator function. The localization file(s) will be deployed to the
-     * file path generated by the file generator function passed to the constructor.
-     * See {@link Localization#of(Function)} for more information.
-     * <p>
-     * The current version of the localization file will be added automatically to
-     * the deployed file if the version key is missing in the resource file.
-     * <p>
-     * The path generator function should take a language code as input and return the
-     * path to the localization file for that language.
-     * <p>
-     * For a path in your resources folder, i.E: <code>main/java/.../resources/</code>,
-     * make your path generator starts with <code>/</code> to ensure it starts from the root of the classpath.
-     * <p>
-     * Example usage: {@code .resourceDirectory(Main.class, lang -> "/locales/" + lang + ".yml");}
-     *
-     * @param clazz         the class from which the resource directory will be derived,
-     *                      usually the main class of your application.
-     * @param pathGenerator a function that generates the path to the localization file given a language code.
+     * @param parameterFormat format string containing {@code %s} for the parameter name
      * @return this Localization instance
      */
-    public Localization resourceProvider(Class<?> clazz, Function<String, String> pathGenerator) {
-        this.resourceProvider = new ResourceProvider(clazz, pathGenerator);
-        return this;
-    }
-
-    /**
-     * Retrieves the current parameter format used for placeholders in localized strings.
-     *
-     * @return the parameter format as a string
-     */
-    public String parameterFormat() {
-        return parameterFormat;
-    }
-
-    /**
-     * Sets the format for parameter placeholders in localized strings.
-     * Only change this if you want to use a different format for parameters in your localization strings.
-     * <p>
-     * Default is <code>{%s}</code>.
-     *
-     * @param parameterFormat the format string for parameter placeholders,
-     *                        where <code>%s</code> will be replaced by the parameter name.
-     * @return this Localization instance
-     */
-    public Localization parameterFormat(String parameterFormat) {
+    public Localization parameterFormat(@NotNull String parameterFormat) {
+        Objects.requireNonNull(parameterFormat, "parameterFormat must not be null");
+        String.format(parameterFormat, "param");
         this.parameterFormat = parameterFormat;
         return this;
     }
 
     /**
-     * Deploys a single resource from the specified class's resources to a given destination path.
-     * The method copies the resource from the classpath to the specified file path on the filesystem.
-     * <p>
-     * If the resource does not exist or an error occurs during the copy process, the method logs the error
-     * and returns false. If the operation is successful, it returns true.
+     * Gets the placeholder format pattern.
      *
-     * @param clazz           the class from whose resources the resource will be retrieved
-     * @param resourcePath    the path to the resource within the class's resources
-     * @param destinationPath the filesystem path where the resource should be deployed
-     * @return true if the resource was successfully deployed, false otherwise
+     * @return the parameter format string
      */
-    protected boolean deploySingleResource(Class<?> clazz, String resourcePath, String destinationPath) {
-        Configured.LOGGER.info("Deploying resource '" + resourcePath + "' to '" + destinationPath + "'...");
-        try (InputStream in = clazz.getResourceAsStream(resourcePath)) {
-            if (in == null) throw new FileNotFoundException("Resource not found: " + resourcePath
-                                                            + ". Local file will be used instead.");
-            File destinationFile = new File(destinationPath);
-            File destinationDirectory = destinationFile.getParentFile();
-            if (destinationDirectory != null) {
-                Files.createDirectories(destinationDirectory.toPath());
-            }
-            Files.copy(in, destinationFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            return true;
-        } catch (IOException e) {
-            Configured.LOGGER.log(Level.SEVERE, "Failed to deploy resource: " + e.getMessage(), e);
-            return false;
-        }
+    public @NotNull String parameterFormat() {
+        return parameterFormat;
     }
 
     /**
-     * A record representing a resource provider that can generate paths for localization files.
-     * It contains the class from which the resource will be retrieved and a function to generate the path.
+     * Configures the underlying {@link ConfigFormat} (for example, indentation or spacing).
+     *
+     * @param configurator callback to configure the format
+     * @return this Localization instance
      */
+    public Localization configureFormat(@NotNull Consumer<ConfigFormat> configurator) {
+        Objects.requireNonNull(configurator, "configurator must not be null").accept(format);
+        return this;
+    }
+
+    /**
+     * Gets the underlying {@link ConfigFormat}.
+     *
+     * @return the config format
+     */
+    public @NotNull ConfigFormat format() {
+        return format;
+    }
+
+    /**
+     * Registers all enum constants implementing {@link LocalizationKey} as default skeleton entries
+     * when generating or updating local-only language files without a bundled classpath resource.
+     *
+     * @param enumClass enum class implementing {@link LocalizationKey}
+     * @param <T>       enum type
+     * @return this Localization instance
+     */
+    public <T extends Enum<T> & LocalizationKey> Localization registerKeysFor(@NotNull Class<T> enumClass) {
+        Objects.requireNonNull(enumClass, "enumClass must not be null");
+        for (var constant : enumClass.getEnumConstants()) {
+            registerKey(constant);
+        }
+        return this;
+    }
+
+    /**
+     * Registers a single key as a default skeleton entry for local-only language files.
+     *
+     * @param key the localization key
+     * @return this Localization instance
+     */
+    public Localization registerKey(@NotNull LocalizationKey key) {
+        Objects.requireNonNull(key, "key must not be null");
+        return registerKey(key.key());
+    }
+
+    /**
+     * Registers a single raw key string as a default skeleton entry for local-only language files.
+     *
+     * @param key the key string
+     * @return this Localization instance
+     */
+    public Localization registerKey(@NotNull String key) {
+        registeredKeys.add(Objects.requireNonNull(key, "key must not be null"));
+        return this;
+    }
+
+    /**
+     * Loads the primary language file and, if different, the fallback language file.
+     * Missing files are deployed from the resource provider (if configured) or created locally,
+     * and out-of-date files are updated according to {@link #deployPolicy()} and {@link #versioning()}.
+     *
+     * @param policies optional load policies forwarded to each language {@link Config}
+     * @return this Localization instance
+     */
+    public Localization load(LoadPolicy... policies) {
+        fallbackConfig = null;
+        if (language == null) {
+            if (fallbackLanguage == null) {
+                Configured.LOGGER.warning("No language or fallback language set for localization!");
+                config = null;
+                return this;
+            }
+            Configured.LOGGER.warning("No language code specified for localization, using fallback language...");
+            language = fallbackLanguage;
+        }
+
+        config = loadLanguageConfig(language, policies);
+        if (fallbackLanguage != null && !fallbackLanguage.equals(language)) {
+            fallbackConfig = loadLanguageConfig(fallbackLanguage, policies);
+        }
+        return this;
+    }
+
+    /**
+     * Gets the loaded {@link Config} for the active primary language, if loaded.
+     *
+     * @return the primary language config
+     */
+    public Optional<Config> config() {
+        return Optional.ofNullable(config);
+    }
+
+    /**
+     * Gets the loaded {@link Config} for the fallback language, if loaded separately from the primary language.
+     *
+     * @return the fallback language config
+     */
+    public Optional<Config> fallbackConfig() {
+        return Optional.ofNullable(fallbackConfig);
+    }
+
+    /**
+     * Gets the localized string for {@code key}, substituting its declared {@link LocalizationKey#parameters()}
+     * (or positional {@code {0}}, {@code {1}}, ... if none are declared).
+     * Supports capitalization via a {@code ^} prefix (e.g. {@code {^user}}).
+     *
+     * @param key    the localization key
+     * @param params parameter values in argument order
+     * @return the formatted localized string, or {@code key.key()} if missing
+     */
+    public @NotNull String get(@NotNull LocalizationKey key, Object... params) {
+        Objects.requireNonNull(key, "key must not be null");
+        var raw = resolveRawString(key.key());
+        if (raw == null) return key.key();
+        return MessageFormatter.format(raw, parameterFormat, key.parameters(), params);
+    }
+
+    /**
+     * Gets the localized string for {@code key}, substituting positional placeholders
+     * ({@code {0}}, {@code {1}}, and capitalized {@code {^0}}, {@code {^1}}).
+     *
+     * @param key    the key or dot-path
+     * @param params positional parameter values
+     * @return the formatted localized string, or {@code key} if missing
+     */
+    public @NotNull String get(@NotNull String key, Object... params) {
+        Objects.requireNonNull(key, "key must not be null");
+        var raw = resolveRawString(key);
+        if (raw == null) return key;
+        return MessageFormatter.format(raw, parameterFormat, null, params);
+    }
+
+    /**
+     * Gets the localized string for {@code key} using named parameters.
+     *
+     * @param key    the localization key
+     * @param params map of parameter names to values
+     * @return the formatted localized string, or {@code key.key()} if missing
+     */
+    public @NotNull String get(@NotNull LocalizationKey key, @NotNull Map<String, ?> params) {
+        Objects.requireNonNull(key, "key must not be null");
+        return get(key.key(), params);
+    }
+
+    /**
+     * Gets the localized string for {@code key} using named parameters.
+     *
+     * @param key    the key or dot-path
+     * @param params map of parameter names to values
+     * @return the formatted localized string, or {@code key} if missing
+     */
+    public @NotNull String get(@NotNull String key, @NotNull Map<String, ?> params) {
+        Objects.requireNonNull(key, "key must not be null");
+        Objects.requireNonNull(params, "params must not be null");
+        var raw = resolveRawString(key);
+        if (raw == null) return key;
+        return MessageFormatter.format(raw, parameterFormat, params);
+    }
+
+    /**
+     * Gets the formatted localized string for {@code key}, or empty if no translation is defined.
+     *
+     * @param key    the localization key
+     * @param params parameter values in argument order
+     * @return the formatted localized string, or empty if missing
+     */
+    public Optional<String> getOptional(@NotNull LocalizationKey key, Object... params) {
+        Objects.requireNonNull(key, "key must not be null");
+        var raw = resolveRawString(key.key());
+        if (raw == null) return Optional.empty();
+        return Optional.of(MessageFormatter.format(raw, parameterFormat, key.parameters(), params));
+    }
+
+    /**
+     * Gets the formatted localized string for {@code key}, or empty if no translation is defined.
+     *
+     * @param key    the key or dot-path
+     * @param params positional parameter values
+     * @return the formatted localized string, or empty if missing
+     */
+    public Optional<String> getOptional(@NotNull String key, Object... params) {
+        Objects.requireNonNull(key, "key must not be null");
+        var raw = resolveRawString(key);
+        if (raw == null) return Optional.empty();
+        return Optional.of(MessageFormatter.format(raw, parameterFormat, null, params));
+    }
+
+    /**
+     * Gets the formatted localized string for {@code key} using named parameters, or empty if missing.
+     *
+     * @param key    the localization key
+     * @param params map of parameter names to values
+     * @return the formatted localized string, or empty if missing
+     */
+    public Optional<String> getOptional(@NotNull LocalizationKey key, @NotNull Map<String, ?> params) {
+        Objects.requireNonNull(key, "key must not be null");
+        return getOptional(key.key(), params);
+    }
+
+    /**
+     * Gets the formatted localized string for {@code key} using named parameters, or empty if missing.
+     *
+     * @param key    the key or dot-path
+     * @param params map of parameter names to values
+     * @return the formatted localized string, or empty if missing
+     */
+    public Optional<String> getOptional(@NotNull String key, @NotNull Map<String, ?> params) {
+        Objects.requireNonNull(key, "key must not be null");
+        Objects.requireNonNull(params, "params must not be null");
+        var raw = resolveRawString(key);
+        if (raw == null) return Optional.empty();
+        return Optional.of(MessageFormatter.format(raw, parameterFormat, params));
+    }
+
+    /**
+     * Gets the formatted localized message split into lines.
+     * Works with both multiline strings and list entries in YAML/JSON.
+     *
+     * @param key    the localization key
+     * @param params parameter values in argument order
+     * @return unmodifiable list of formatted lines (or single-element list of {@code key.key()} if missing)
+     */
+    public @NotNull List<String> getLines(@NotNull LocalizationKey key, Object... params) {
+        return splitLines(get(key, params));
+    }
+
+    /**
+     * Gets the formatted localized message split into lines using positional parameters.
+     *
+     * @param key    the key or dot-path
+     * @param params positional parameter values
+     * @return unmodifiable list of formatted lines (or single-element list of {@code key} if missing)
+     */
+    public @NotNull List<String> getLines(@NotNull String key, Object... params) {
+        return splitLines(get(key, params));
+    }
+
+    /**
+     * Gets the formatted localized message split into lines using named parameters.
+     *
+     * @param key    the localization key
+     * @param params map of parameter names to values
+     * @return unmodifiable list of formatted lines (or single-element list of {@code key.key()} if missing)
+     */
+    public @NotNull List<String> getLines(@NotNull LocalizationKey key, @NotNull Map<String, ?> params) {
+        return splitLines(get(key, params));
+    }
+
+    /**
+     * Gets the formatted localized message split into lines using named parameters.
+     *
+     * @param key    the key or dot-path
+     * @param params map of parameter names to values
+     * @return unmodifiable list of formatted lines (or single-element list of {@code key} if missing)
+     */
+    public @NotNull List<String> getLines(@NotNull String key, @NotNull Map<String, ?> params) {
+        return splitLines(get(key, params));
+    }
+
+    /**
+     * Checks whether a translation exists for {@code key} in the primary or fallback language.
+     *
+     * @param key the localization key
+     * @return true if a translation exists
+     */
+    public boolean has(@NotNull LocalizationKey key) {
+        Objects.requireNonNull(key, "key must not be null");
+        return has(key.key());
+    }
+
+    /**
+     * Checks whether a translation exists for {@code key} in the primary or fallback language.
+     *
+     * @param key the key or dot-path
+     * @return true if a translation exists
+     */
+    public boolean has(@NotNull String key) {
+        Objects.requireNonNull(key, "key must not be null");
+        return resolveRawString(key) != null;
+    }
+
+    /**
+     * Builds and loads a {@link Config} for a single language code, attaching the configured
+     * versioning strategy, classpath resource source, and skeleton keys for local-only files.
+     */
+    private Config loadLanguageConfig(@NotNull String lang, LoadPolicy... policies) {
+        var langConfig = Config.of(fileGenerator.apply(lang), format);
+        if (versioning != null) {
+            langConfig.versioning(versioning);
+        }
+        var hasBundledResource = false;
+        if (resourceProvider != null) {
+            var resourcePath = resourceProvider.pathGenerator().apply(lang);
+            langConfig.deployFrom(resourceProvider.clazz(), resourcePath, deployPolicy);
+            hasBundledResource = resourceProvider.clazz().getResource(resourcePath) != null;
+        }
+        if (!hasBundledResource) {
+            for (var key : registeredKeys) {
+                langConfig.option(key, key);
+            }
+        }
+        return langConfig.load(policies);
+    }
+
+    /**
+     * Looks up the raw translation string for {@code key} in the primary config, falling back
+     * to the fallback config if absent.
+     */
+    private @Nullable String resolveRawString(@NotNull String key) {
+        var primary = config;
+        if (primary != null) {
+            var value = readString(primary, key);
+            if (value != null) {
+                return value;
+            }
+        }
+        var fallback = fallbackConfig;
+        if (fallback != null) {
+            return readString(fallback, key);
+        }
+        return null;
+    }
+
+    /**
+     * Reads a message value from {@code langConfig}, joining list entries with newlines
+     * and ignoring nested section maps.
+     */
+    private static @Nullable String readString(Config langConfig, String key) {
+        var value = langConfig.getOrNull(key, Codecs.RAW);
+        if (value == null || value instanceof Map<?, ?>) {
+            return null;
+        }
+        if (value instanceof Collection<?> lines) {
+            return lines.stream()
+                .map(String::valueOf)
+                .collect(Collectors.joining("\n"));
+        }
+        return String.valueOf(value);
+    }
+
+    /**
+     * Splits a formatted string on CR/LF line breaks, preserving trailing empty lines.
+     */
+    private static List<String> splitLines(String text) {
+        return List.of(text.split("\\r?\\n", -1));
+    }
+
     private record ResourceProvider(Class<?> clazz, Function<String, String> pathGenerator) {}
 }

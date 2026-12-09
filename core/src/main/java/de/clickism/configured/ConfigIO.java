@@ -53,6 +53,9 @@ final class ConfigIO {
         if (!file.exists()) {
             if (!policies.contains(LoadPolicy.IGNORE_MISSING_FILE)) {
                 save(config, config.defaultSavePolicies());
+                if (file.exists()) {
+                    applyLoadedData(config, config.format().read(file));
+                }
             }
             fireLoadEvents(config);
             return;
@@ -63,6 +66,7 @@ final class ConfigIO {
             && !policies.contains(LoadPolicy.IGNORE_VERSION_MISMATCH)) {
             Configured.LOGGER.info("Config file \"" + file.getPath() + "\" has a different version. Saving current version.");
             save(config, config.defaultSavePolicies());
+            applyLoadedData(config, config.format().read(file));
         }
         fireLoadEvents(config);
     }

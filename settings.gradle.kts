@@ -32,9 +32,9 @@ include(
     ":localization",
     ":yaml",
     ":json",
-    ":paper-command-adapter",
-    ":fabric-command-adapter",
-    ":fabric+noremap-command-adapter",
-    ":neoforge-command-adapter"
+    ":command-adapters:common",
+    ":command-adapters:paper",
+    ":command-adapters:fabric:remap",
+    ":command-adapters:fabric:noremap",
+    ":command-adapters:neoforge"
 )
-

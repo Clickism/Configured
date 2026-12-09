@@ -396,4 +396,22 @@ public class VersioningAndDeployTests {
         assertTrue(config.savedSourceHash().isPresent());
         assertNotEquals("old0000000000000", config.savedSourceHash().get());
     }
+
+    @Test
+    public void testFreshDeployWithRegisteredOptionsWritesResourceValues(@TempDir Path tempDir) throws Exception {
+        var file = tempDir.resolve("fresh_registered.kv");
+        var config = Config.of(file, new TestKeyValueFormat())
+            .deployFrom(VersioningAndDeployTests.class, "/nested_defaults.kv", DeployPolicy.MERGE_ON_UPDATE);
+        var title = config.option("title", "Code Default");
+        var db = config.section("database");
+        var host = db.option("host", "127.0.0.1");
+        var port = db.option("port", 5432);
+
+        config.load();
+        assertEquals("Default Title", title.get());
+        assertEquals("localhost", host.get());
+        assertEquals(3306, port.get());
+        assertEquals(10, config.getInt("database.pool.max"));
+        assertTrue(config.savedSourceHash().isPresent());
+    }
 }

@@ -15,7 +15,7 @@ import java.nio.file.Path;
 import java.util.Map;
 
 /**
- * Abstract base class for configuration file formats (e.g., YAML, JSON, JSONC).
+ * Abstract base class for configuration file formats (e.g., Properties, YAML, JSON, JSONC).
  * <p>
  * Subclasses implement {@link #read(Reader)} and {@link #write(Writer, WriteNode.Section)}.
  * UTF-8 file and stream handling is provided by this base class.

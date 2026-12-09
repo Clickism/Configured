@@ -105,6 +105,7 @@ final class ResourceDeployer {
             Files.write(target.toPath(), resourceBytes);
             return;
         }
+        ConfigIO.applyLoadedData(config, resourceMap);
         writeDeployedMap(config, target, resourceMap, plan);
     }
 

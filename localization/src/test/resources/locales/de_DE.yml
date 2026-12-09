@@ -1,0 +1,5 @@
+# German localization file (intentionally omits some keys for fallback testing)
+_version: 1
+greeting: "Hallo {^user}!"
+menu:
+  title: "Hauptmenü"

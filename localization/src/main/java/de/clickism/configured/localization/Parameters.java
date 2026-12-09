@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 Clickism
+ * Copyright 2026 Clickism
  * Released under the GNU General Public License 3.0.
  * See LICENSE.md for details.
  */
@@ -9,32 +9,29 @@ package de.clickism.configured.localization;
 import java.lang.annotation.*;
 
 /**
- * Annotation to add parameters to an enum constant that implements {@link LocalizationKey}.
+ * Declares placeholder parameter names for an enum constant implementing {@link LocalizationKey}.
  * <p>
- * <strong>WARNING: </strong> This annotation can only be applied to enum constants!
- * Using this on another static field, i.E. with {@link LocalizationKey#of(String)}
- * will throw an IllegalArgumentException.
+ * Only inspected on enum constants; for non-enum keys use {@link LocalizationKey#of(String, String...)}.
  * <p>
  * Example:
  * <blockquote><pre>
  * enum Keys implements LocalizationKey {
  *    {@literal @}Parameters({"user", "attempts"})
  *     WARN_LOGIN_ATTEMPTS,
- *    {@literal @}Parameters({"username"})
- *     USER_NOT_FOUND,
+ *    {@literal @}Parameters("username")
+ *     USER_NOT_FOUND
  * }</pre></blockquote>
+ * In translations, placeholders match the configured parameter format (default {@code {name}},
+ * or {@code {^name}} to capitalize the value).
  */
 @Documented
 @Target(ElementType.FIELD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Parameters {
     /**
-     * The parameters associated with the localization key.
+     * Parameter names in the order arguments are passed to {@link Localization#get(LocalizationKey, Object...)}.
      *
-     * <p>These parameters can be used in the localization message to replace placeholders.</p>
-     * <p>See: {@link Localization#get(LocalizationKey, Object...)}</p>
-     *
-     * @return an array of parameter names
+     * @return the parameter names
      */
     String[] value() default {};
 }

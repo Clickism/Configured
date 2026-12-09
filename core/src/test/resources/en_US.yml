@@ -1,0 +1,6 @@
+user_not_found: User {user} not found.
+configuration_error: Configuration error, please check your settings.
+invalid_input: Invalid input provided.
+operation_success: Operation completed successfully by {player}, operation was {action}.
+operation_failed: Reason; {reason}, details; {details}.
+yo_mama: grr

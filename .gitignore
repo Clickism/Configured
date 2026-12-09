@@ -8,5 +8,6 @@ build/
 *.json5
 *.json
 *.jsonc
+!**/src/*/resources/**
 
 **/run/**

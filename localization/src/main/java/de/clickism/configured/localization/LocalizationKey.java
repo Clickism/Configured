@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 Clickism
+ * Copyright 2026 Clickism
  * Released under the GNU General Public License 3.0.
  * See LICENSE.md for details.
  */
@@ -8,38 +8,23 @@ package de.clickism.configured.localization;
 
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Locale;
+import java.util.Objects;
+
 /**
- * Represents a localization key used for retrieving localized messages.
+ * Represents a key used to look up localized messages.
  * <p>
- * By default, the key is derived from {@link Object#toString()} and is converted
- * to lowercase with '$' replaced by '.'.
+ * For enums, the default key is {@code name().toLowerCase(Locale.ROOT)} with {@code '$'} replaced by {@code '.'}
+ * (for example, {@code MENU$TITLE} becomes {@code "menu.title"}).
  */
 public interface LocalizationKey {
     /**
-     * Creates a new LocalizationKey with the specified key.
-     * <p>
-     * If you want to use parameters, use {@link #of(String, String...)} instead.
+     * Creates a key with no declared parameters.
      *
-     * @param key the key for the localization
-     * @return a new LocalizationKey instance
+     * @param key the localization key string
+     * @return a new {@link LocalizationKey}
      */
-    static LocalizationKey of(@NotNull String key) {
-        return new LocalizationKey() {
-            @Override
-            public @NotNull String key() {
-                return key;
-            }
-        };
-    }
-
-    /**
-     * Creates a new LocalizationKey with the specified key and parameters.
-     *
-     * @param key        the key for the localization
-     * @param parameters the parameters to be used in the localization
-     * @return a new LocalizationKey instance with parameters
-     */
-    static LocalizationKey of(@NotNull String key, @NotNull String... parameters) {
+    static @NotNull LocalizationKey of(@NotNull String key) {
         return new LocalizationKey() {
             @Override
             public @NotNull String key() {
@@ -47,38 +32,65 @@ public interface LocalizationKey {
             }
 
             @Override
-            public String[] parameters() {
-                return parameters;
+            public String toString() {
+                return key;
             }
         };
     }
 
     /**
-     * Returns the key for this localization.
+     * Creates a key with explicit parameter names.
      *
-     * @return the key as a lowercase string with '$' replaced by '.'
+     * @param key        the localization key string
+     * @param parameters the parameter names in argument order
+     * @return a new {@link LocalizationKey}
+     */
+    static @NotNull LocalizationKey of(@NotNull String key, @NotNull String... parameters) {
+        var copy = parameters.clone();
+        return new LocalizationKey() {
+            @Override
+            public @NotNull String key() {
+                return key;
+            }
+
+            @Override
+            public @NotNull String[] parameters() {
+                return copy.length == 0 ? copy : copy.clone();
+            }
+
+            @Override
+            public String toString() {
+                return key;
+            }
+        };
+    }
+
+    /**
+     * Returns the key string used to look up translations.
+     *
+     * @return the key string with {@code '$'} replaced by {@code '.'}
      */
     default @NotNull String key() {
         return getBaseKey().replace('$', '.');
     }
 
+    /**
+     * Derives the base key name before {@code '$'} to {@code '.'} conversion,
+     * using {@link Locale#ROOT} for enum names so keys are locale-independent.
+     */
     private String getBaseKey() {
         if (this instanceof Enum<?> enumKey) {
-            return enumKey.name().toLowerCase();
+            return enumKey.name().toLowerCase(Locale.ROOT);
         }
-        // Fallback to default toString() for non-enum keys
         return toString();
     }
 
     /**
-     * Returns the parameters associated with this localization key.
-     * If no parameters are defined, an empty array is returned.
+     * Returns the parameter names associated with this key, or an empty array if none are declared.
      *
-     * <p>You can use the {@link Parameters} annotation to define parameters for a localization key.</p>
-     *
-     * @return an array of parameters
+     * @return the parameter names
      */
-    default String[] parameters() {
+    default @NotNull String[] parameters() {
         return ParameterRegistry.getParameters(this);
     }
 }

@@ -1,0 +1,24 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "GPL-3.0-only"
+
+[[mods]]
+modId = "configured_neoforge_command_adapter"
+version = "${version}"
+displayName = "Configured Neoforge Command Adapter"
+authors = "Clickism"
+description = '''
+NeoForge command adapter for the Configured configuration library.
+'''
+
+[[dependencies.configured_neoforge_command_adapter]]
+modId = "neoforge"
+type = "required"
+versionRange = "*"
+side = "BOTH"
+
+[[dependencies.configured_neoforge_command_adapter]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${minecraftVersion},)"
+side = "BOTH"
