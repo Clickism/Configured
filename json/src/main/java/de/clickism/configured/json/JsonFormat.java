@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 Clickism
+ * Copyright 2026 Clickism
  * Released under the GNU General Public License 3.0.
  * See LICENSE.md for details.
  */
@@ -9,61 +9,59 @@ package de.clickism.configured.json;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.ToNumberPolicy;
-import de.clickism.configured.format.BaseFormat;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import de.clickism.configured.format.ConfigFormat;
+import de.clickism.configured.format.WriteNode;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
-import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * JSON format for configuration files.
- *
+ * JSON and JSONC (JSON with comments) format for configuration files.
  * <p>
- * This class supports different JSON flavors, including JSON, JSONC (JSON with comments),
- * and JSON5 (albeit with minor limitations).
- * </p>
- *
- * <p>
- * JSONC: This format allows comments in the JSON file, but is otherwise standard JSON.
- * </p>
- * <p>
- * JSON5: This format allows for more relaxed syntax rules, such as unquoted keys and
- * </p>
+ * Supports nested sections, nested comments (in JSONC), arbitrary nested maps/lists,
+ * configurable indentation, and properly escaped JSON keys.
  */
-public class JsonFormat extends BaseFormat {
-
+public class JsonFormat extends ConfigFormat {
     private final JsonType type;
     private final Gson gson;
 
     /**
      * Creates a new JsonFormat instance with the specified JSON type.
      *
-     * @param type the JSON type
+     * @param type the JSON flavor
      */
-    public JsonFormat(JsonType type) {
+    public JsonFormat(@NotNull JsonType type) {
         this.type = type;
-        GsonBuilder builder = new GsonBuilder();
-        setupForType(builder);
-        this.gson = builder.setPrettyPrinting()
-                .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
-                .create();
+        if (type == JsonType.JSON) {
+            writeComments(false);
+            separateConfigOptions(false);
+        }
+        this.gson = new GsonBuilder()
+            .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
+            .create();
     }
 
     /**
-     * Creates a new JsonFormat instance for standard JSON.
+     * Creates a new JsonFormat for standard JSON.
      *
-     * @return a new instance of JsonFormat for standard JSON
+     * @return a new JSON format
      */
     public static JsonFormat json() {
         return new JsonFormat(JsonType.JSON);
     }
 
     /**
-     * Creates a new JsonFormat instance for JSONC (JSON with comments).
+     * Creates a new JsonFormat for JSONC (JSON with comments).
      *
-     * @return a new instance of JsonFormat for JSONC
+     * @return a new JSONC format
      */
     public static JsonFormat jsonc() {
         return new JsonFormat(JsonType.JSONC);
@@ -71,43 +69,116 @@ public class JsonFormat extends BaseFormat {
 
     @Override
     @SuppressWarnings("unchecked")
-    public @NotNull Map<String, Object> read(File file) throws IOException {
-        try (FileReader reader = new FileReader(file)) {
-            Map<String, Object> map = gson.fromJson(reader, Map.class);
-            if (map == null) throw new IOException("GSON returned null!");
-            return map;
+    public @NotNull Map<String, Object> read(@NotNull Reader reader) throws IOException {
+        try {
+            var jsonReader = new JsonReader(reader);
+            jsonReader.setLenient(type == JsonType.JSONC);
+            if (jsonReader.peek() == JsonToken.END_DOCUMENT) {
+                return new LinkedHashMap<>();
+            }
+            Map<String, Object> map = gson.fromJson(jsonReader, Map.class);
+            return map != null
+                ? map
+                : new LinkedHashMap<>();
         } catch (Exception e) {
-            throw new IOException("Failed to read config file: " + file.getPath() +
-                                  ". Expected type: " + type.name() +
-                                  ". Please verify the JSON format (.json, .jsonc, .json5).", e);
+            throw new IOException(
+                "Failed to read JSON config (expected " + type.name() + "): " + e.getMessage(),
+                e
+            );
         }
     }
 
     @Override
-    public String formatComment(String comment) {
-        return "  // " + comment.replaceAll("\n", "\n  // ");
-    }
-
-    @Override
-    protected void writeKeyValue(StringBuilder sb, String key,
-                                 Object value, boolean hasNext) {
-        String string = gson.toJson(value)
-                .replace("\n", "\n  ");
-        sb.append("  \"").append(key).append("\": ").append(string);
-        if (hasNext) {
-            sb.append(',');
-        }
-        sb.append('\n');
-    }
-
-    @Override
-    protected void writeFormatHeader(StringBuilder sb) {
+    public void write(@NotNull Writer writer, @NotNull WriteNode.Section root) throws IOException {
+        var sb = new StringBuilder();
         sb.append("{\n");
+        writeHeader(sb, root.comments().header(), 1);
+        writeDescription(sb, root.comments().description(), 1);
+        writeEntries(sb, root.entries(), 1);
+        writeFooter(sb, root.comments().footer(), 1);
+        sb.append('}');
+        writer.write(sb.toString());
     }
 
-    @Override
-    protected void writeFormatFooter(StringBuilder sb) {
-        sb.append('}');
+    /**
+     * Recursively serializes section entries and comments at the given nesting depth.
+     */
+    private void writeEntries(StringBuilder sb, Map<String, WriteNode> entries, int indent) {
+        var pad = indentString(indent);
+        var it = entries.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            var encodedKey = gson.toJson(entry.getKey());
+            var node = entry.getValue();
+            var hasNext = it.hasNext();
+
+            writeHeader(sb, node.comments().header(), indent);
+            writeDescription(sb, node.comments().description(), indent);
+
+            sb.append(pad).append(encodedKey).append(": ");
+            if (node instanceof WriteNode.Section section) {
+                if (section.entries().isEmpty()) {
+                    sb.append("{}");
+                } else {
+                    sb.append("{\n");
+                    writeEntries(sb, section.entries(), indent + 1);
+                    sb.append(pad).append('}');
+                }
+            } else if (node instanceof WriteNode.Value valueNode) {
+                writeJsonValue(sb, valueNode.encodedValue(), indent);
+            }
+
+            if (hasNext) {
+                sb.append(',');
+            }
+            sb.append('\n');
+
+            writeFooter(sb, node.comments().footer(), indent);
+            if (hasNext && separateConfigOptions) {
+                sb.append('\n');
+            }
+        }
+    }
+
+    /**
+     * Recursively formats a JSON value (map, collection, or scalar) using the configured
+     * {@link #indentString(int)} rather than Gson's hardcoded 2-space pretty printer.
+     */
+    private void writeJsonValue(StringBuilder sb, @Nullable Object value, int indent) {
+        if (value instanceof Map<?, ?> map) {
+            if (map.isEmpty()) {
+                sb.append("{}");
+                return;
+            }
+            sb.append("{\n");
+            var childPad = indentString(indent + 1);
+            var it = map.entrySet().iterator();
+            while (it.hasNext()) {
+                var entry = it.next();
+                sb.append(childPad).append(gson.toJson(String.valueOf(entry.getKey()))).append(": ");
+                writeJsonValue(sb, entry.getValue(), indent + 1);
+                if (it.hasNext()) sb.append(',');
+                sb.append('\n');
+            }
+            sb.append(indentString(indent)).append('}');
+        } else if (value instanceof Collection<?> collection) {
+            if (collection.isEmpty()) {
+                sb.append("[]");
+                return;
+            }
+            sb.append("[\n");
+            var childPad = indentString(indent + 1);
+            var it = collection.iterator();
+            while (it.hasNext()) {
+                sb.append(childPad);
+                writeJsonValue(sb, it.next(), indent + 1);
+                if (it.hasNext()) sb.append(',');
+                sb.append('\n');
+            }
+            sb.append(indentString(indent)).append(']');
+        } else {
+            sb.append(gson.toJson(value));
+        }
     }
 
     @Override
@@ -115,25 +186,49 @@ public class JsonFormat extends BaseFormat {
         super.writeComments(writeComments && type.allowsComments());
     }
 
-    private void setupForType(GsonBuilder builder) {
-        if (type == JsonType.JSON) {
-            writeComments(false);
-            separateConfigOptions(false); // Make compact by default
-            builder.setLenient();
-        }
+    private void writeHeader(StringBuilder sb, @Nullable String header, int indent) {
+        if (!writeComments || header == null) return;
+        sb.append(formatComment(header, indent)).append("\n\n");
+    }
+
+    private void writeDescription(StringBuilder sb, @Nullable String description, int indent) {
+        if (!writeComments || description == null) return;
+        sb.append(formatComment(description, indent)).append('\n');
+    }
+
+    private void writeFooter(StringBuilder sb, @Nullable String footer, int indent) {
+        if (!writeComments || footer == null) return;
+        sb.append('\n').append(formatComment(footer, indent)).append('\n');
     }
 
     /**
-     * Enum representing the supported JSON flavors.
+     * Formats a possibly multiline comment string with {@code // } prefixes at the given nesting depth.
+     */
+    private String formatComment(String comment, int indent) {
+        var pad = indentString(indent);
+        var normalized = comment.replace("\r\n", "\n").replace("\r", "\n");
+        var lines = normalized.split("\n", -1);
+        var sb = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(pad).append(lines[i].isEmpty()
+                ? "//"
+                : "// " + lines[i]);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Supported JSON flavors.
      */
     public enum JsonType {
         /**
-         * Standard JSON format.
+         * Standard JSON format (no comments).
          */
         JSON,
 
         /**
-         * This format allows comments in the JSON file, but is otherwise standard JSON.
+         * JSON with comments (JSONC).
          */
         JSONC;
 

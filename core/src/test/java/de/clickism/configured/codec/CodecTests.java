@@ -155,4 +155,17 @@ public class CodecTests {
         assertThrows(CodecException.class, () -> portCodec.decode(99999));
         assertThrows(CodecException.class, () -> portCodec.decode("8080"));
     }
+
+    @Test
+    public void testStringEncodedMapKeys() {
+        var intMapCodec = Codecs.mapOf(Integer.class, String.class);
+        assertEquals(Map.of(1, "one", 2, "two"), intMapCodec.decode(Map.of("1", "one", "2", "two")));
+        assertThrows(CodecException.class, () -> intMapCodec.decode(Map.of("not_int", "x")));
+
+        var boolMapCodec = Codecs.mapOf(Boolean.class, String.class);
+        assertEquals(Map.of(true, "yes", false, "no"), boolMapCodec.decode(Map.of("true", "yes", "false", "no")));
+
+        var doubleMapCodec = Codecs.mapOf(Double.class, String.class);
+        assertEquals(Map.of(1.5, "half"), doubleMapCodec.decode(Map.of("1.5", "half")));
+    }
 }

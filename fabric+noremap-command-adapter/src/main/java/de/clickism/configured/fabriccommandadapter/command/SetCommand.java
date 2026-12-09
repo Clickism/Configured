@@ -25,7 +25,7 @@ public record SetCommand(@Nullable OnSet onSet) implements AbstractSubCommand {
         for (ConfigOption<?> option : config.registeredOptions()) {
             if (!ValueArgumentUtil.hasSupportedType(option)) continue;
             // Hide version option
-            if (option.primaryKey().equals(Config.VERSION_KEY)) continue;
+            if (option.fullKey().equals(Config.VERSION_KEY)) continue;
             set.then(optionLiteral(config, option));
         }
 
@@ -36,7 +36,7 @@ public record SetCommand(@Nullable OnSet onSet) implements AbstractSubCommand {
             Config config,
             ConfigOption<?> option
     ) {
-        return Commands.literal(option.primaryKey())
+        return Commands.literal(option.fullKey())
                 .then(Commands.argument("value", StringArgumentType.string())
                         .suggests(new ValueArgumentUtil(option)::listSuggestions)
                         .executes(ctx -> execute(config, ctx, option)));
@@ -49,12 +49,12 @@ public record SetCommand(@Nullable OnSet onSet) implements AbstractSubCommand {
     ) throws CommandSyntaxException {
         var sender = ctx.getSource();
         Object value = ValueArgumentUtil.parseValue(ctx.getArgument("value", String.class), option);
-        option.set(option.cast(value));
+        option.set(option.decode(value));
         config.save();
         if (onSet != null) {
-            onSet.onSet(sender, option.primaryKey(), value);
+            onSet.onSet(sender, option.fullKey(), value);
         } else {
-            success(sender, "§\"" + option.primaryKey() + "\"§a set to: §l" + value);
+            success(sender, "§\"" + option.fullKey() + "\"§a set to: §l" + value);
         }
         return Command.SINGLE_SUCCESS;
     }

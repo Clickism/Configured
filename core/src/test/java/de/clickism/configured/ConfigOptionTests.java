@@ -8,7 +8,6 @@ package de.clickism.configured;
 
 import de.clickism.configured.codec.Codecs;
 import de.clickism.configured.event.ConfigEventBus;
-import de.clickism.configured.format.WriteNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.*;
@@ -20,13 +19,31 @@ public class ConfigOptionTests {
     enum Mode { FAST, SLOW }
 
     @Test
-    public void testGetSetResetAndEvents() {
-        ConfigEventBus bus = new ConfigEventBus();
-        List<String> events = new ArrayList<>();
+    public void testConfigPathBehavior() {
+        assertTrue(ConfigPath.ROOT.isRoot());
+        assertNull(ConfigPath.ROOT.key());
+        assertNull(ConfigPath.ROOT.fullKey());
 
-        ConfigOption<Integer> port = new ConfigOption<>("port", "database.port", 3306, Codecs.INT, bus)
-                .onChange(v -> events.add("change:" + v))
-                .onReset(v -> events.add("reset:" + v));
+        var db = ConfigPath.ROOT.child("database");
+        var port = db.child("port");
+        assertFalse(port.isRoot());
+        assertEquals("port", port.key());
+        assertEquals("database.port", port.fullKey());
+        assertEquals(ConfigPath.of("database").child("port"), port);
+
+        assertThrows(IllegalArgumentException.class, () ->
+            new ConfigOption<>(ConfigPath.ROOT, 1, Codecs.INT, null)
+        );
+    }
+
+    @Test
+    public void testGetSetResetAndEvents() {
+        var bus = new ConfigEventBus();
+        var events = new ArrayList<String>();
+
+        var port = new ConfigOption<>(ConfigPath.of("database").child("port"), 3306, Codecs.INT, bus)
+            .onChange(v -> events.add("change:" + v))
+            .onReset(v -> events.add("reset:" + v));
 
         assertEquals("port", port.key());
         assertEquals("database.port", port.fullKey());
@@ -53,7 +70,7 @@ public class ConfigOptionTests {
 
     @Test
     public void testLoadFromValidInvalidNullAndReload() {
-        ConfigOption<Integer> retries = new ConfigOption<>("retries", 3);
+        var retries = new ConfigOption<>("retries", 3);
 
         // Valid load (Long from Gson -> Integer via Codec)
         assertEquals("retries", retries.loadFrom(Map.of("retries", 7L), KeyGenerator.identity()));
@@ -66,7 +83,7 @@ public class ConfigOptionTests {
         assertNull(retries.getOrNull());
 
         // Explicit null value in file falls back to default (no NPE!)
-        Map<String, Object> withNull = new HashMap<>();
+        var withNull = new HashMap<String, Object>();
         withNull.put("retries", null);
         assertEquals("retries", retries.loadFrom(withNull, KeyGenerator.identity()));
         assertEquals(3, retries.get());
@@ -81,9 +98,9 @@ public class ConfigOptionTests {
 
     @Test
     public void testAlternativeKeysAndKeyGenerator() {
-        KeyGenerator hyphenFallback = KeyGenerator.withAlternative(k -> k.replace('_', '-'));
-        ConfigOption<Integer> maxPlayers = new ConfigOption<>("max_players", 20)
-                .alternativeKey("player_limit");
+        var hyphenFallback = KeyGenerator.withAlternative(k -> k.replace('_', '-'));
+        var maxPlayers = new ConfigOption<>("max_players", 20)
+            .alternativeKey("player_limit");
 
         // Loads from explicit alternative key
         assertEquals("player_limit", maxPlayers.loadFrom(Map.of("player_limit", 50), hyphenFallback));
@@ -95,26 +112,25 @@ public class ConfigOptionTests {
 
         // Primary key takes precedence over alternatives
         assertEquals("max_players", maxPlayers.loadFrom(
-                Map.of("max_players", 10, "player_limit", 50),
-                hyphenFallback
+            Map.of("max_players", 10, "player_limit", 50),
+            hyphenFallback
         ));
         assertEquals(10, maxPlayers.get());
     }
 
     @Test
     public void testToWriteNodeAndHiddenPolicy() {
-        ConfigOption<Set<Mode>> modes = new ConfigOption<>(
-                "modes",
-                "modes",
-                Set.of(Mode.FAST),
-                Codecs.enumOf(Mode.class).setOf(),
-                null
+        var modes = new ConfigOption<>(
+            ConfigPath.of("modes"),
+            Set.of(Mode.FAST),
+            Codecs.enumOf(Mode.class).setOf(),
+            null
         )
-                .header("Mode header")
-                .description("Enabled modes")
-                .appendDefault()
-                .footer("Mode footer")
-                .hidden(true);
+            .header("Mode header")
+            .description("Enabled modes")
+            .appendDefault()
+            .footer("Mode footer")
+            .hidden(true);
 
         // Hidden option with default value is skipped unless SAVE_HIDDEN
         assertFalse(modes.shouldSave(Set.of()));
@@ -124,7 +140,7 @@ public class ConfigOptionTests {
         modes.set(Set.of(Mode.SLOW));
         assertTrue(modes.shouldSave(Set.of()));
 
-        WriteNode.Value node = modes.toWriteNode();
+        var node = modes.toWriteNode();
         assertEquals(List.of("SLOW"), node.encodedValue());
         assertEquals("Mode header", node.comments().header());
         assertEquals("Enabled modes\nDefault: [FAST]", node.comments().description());
@@ -132,10 +148,10 @@ public class ConfigOptionTests {
     }
 
     @Test
-    public void testEqualityUsesFullKey() {
-        ConfigOption<Boolean> a = new ConfigOption<>("enabled", "section_a.enabled", true, Codecs.BOOLEAN, null);
-        ConfigOption<Boolean> b = new ConfigOption<>("enabled", "section_b.enabled", true, Codecs.BOOLEAN, null);
-        ConfigOption<Boolean> aDup = new ConfigOption<>("enabled", "section_a.enabled", false, Codecs.BOOLEAN, null);
+    public void testEqualityUsesConfigPath() {
+        var a = new ConfigOption<>(ConfigPath.of("section_a").child("enabled"), true, Codecs.BOOLEAN, null);
+        var b = new ConfigOption<>(ConfigPath.of("section_b").child("enabled"), true, Codecs.BOOLEAN, null);
+        var aDup = new ConfigOption<>(ConfigPath.of("section_a").child("enabled"), false, Codecs.BOOLEAN, null);
 
         assertNotEquals(a, b);
         assertEquals(a, aDup);

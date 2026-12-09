@@ -11,12 +11,12 @@ package de.clickism.configured;
  */
 public enum SavePolicy {
     /**
-     * Whether to save unregistered config options.
-     * Prevents data loss when config options are removed from the code.
+     * Omits unregistered keys when saving.
+     * By default, unregistered keys present in the file are preserved to avoid data loss.
      */
-    INCLUDE_UNREGISTERED,
+    IGNORE_UNREGISTERED,
     /**
-     * Whether to save hidden config options.
+     * Writes hidden config options even when they still have their default value.
      */
     SAVE_HIDDEN,
 }

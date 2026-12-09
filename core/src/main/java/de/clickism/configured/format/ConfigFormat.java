@@ -32,6 +32,11 @@ public abstract class ConfigFormat {
     protected boolean writeComments = true;
 
     /**
+     * Number of spaces per indentation level.
+     */
+    protected int indentSize = 2;
+
+    /**
      * Reads configuration data from a character reader and returns it as a map.
      *
      * @param reader the reader to read from
@@ -161,5 +166,36 @@ public abstract class ConfigFormat {
      */
     public void writeComments(boolean writeComments) {
         this.writeComments = writeComments;
+    }
+
+    /**
+     * Gets the number of spaces per indentation level.
+     *
+     * @return the indentation size in spaces
+     */
+    public int indent() {
+        return indentSize;
+    }
+
+    /**
+     * Sets the number of spaces per indentation level (must be at least 1).
+     *
+     * @param spaces number of spaces per indentation level
+     */
+    public void indent(int spaces) {
+        if (spaces < 1) {
+            throw new IllegalArgumentException("Indent size must be at least 1, got: " + spaces);
+        }
+        this.indentSize = spaces;
+    }
+
+    /**
+     * Returns the indentation string for the given nesting depth.
+     *
+     * @param level nesting level (0 for root)
+     * @return spaces string of length {@code level * indentSize}
+     */
+    protected String indentString(int level) {
+        return " ".repeat(Math.max(0, level) * indentSize);
     }
 }

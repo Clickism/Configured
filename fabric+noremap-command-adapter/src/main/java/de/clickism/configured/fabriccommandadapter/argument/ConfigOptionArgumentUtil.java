@@ -38,7 +38,7 @@ public class ConfigOptionArgumentUtil {
      * @return a future with the suggestions
      */
     public @NotNull CompletableFuture<Suggestions> listSuggestions(@NotNull CommandContext<?> context, @NotNull SuggestionsBuilder builder) {
-        config.registeredOptions().forEach(option -> builder.suggest(option.primaryKey()));
+        config.registeredOptions().forEach(option -> builder.suggest(option.fullKey()));
         return builder.buildFuture();
     }
 
@@ -50,7 +50,7 @@ public class ConfigOptionArgumentUtil {
      */
     public ConfigOption<?> findOptionByKey(String key) {
         for (ConfigOption<?> option : this.config.registeredOptions()) {
-            if (option.primaryKey().equals(key)) {
+            if (option.fullKey().equals(key)) {
                 return option;
             }
         }

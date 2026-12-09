@@ -10,8 +10,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
-import java.io.Reader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,39 +20,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class ConfigFormatTests {
 
-    private static class SimpleKeyValueFormat extends ConfigFormat {
-        @Override
-        public Map<String, Object> read(Reader reader) throws Exception {
-            var sb = new StringBuilder();
-            var buf = new char[256];
-            int n;
-            while ((n = reader.read(buf)) != -1) {
-                sb.append(buf, 0, n);
-            }
-            Map<String, Object> map = new LinkedHashMap<>();
-            for (var line : sb.toString().split("\n")) {
-                if (line.isBlank()) continue;
-                int eq = line.indexOf('=');
-                if (eq > 0) {
-                    map.put(line.substring(0, eq), line.substring(eq + 1));
-                }
-            }
-            return map;
-        }
-
-        @Override
-        public void write(Writer writer, WriteNode.Section root) throws Exception {
-            for (var entry : root.entries().entrySet()) {
-                if (entry.getValue() instanceof WriteNode.Value val) {
-                    writer.write(entry.getKey() + "=" + val.encodedValue() + "\n");
-                }
-            }
-        }
-    }
-
     @Test
     public void testUtf8ReadWriteAndStream(@TempDir Path tempDir) throws Exception {
-        var format = new SimpleKeyValueFormat();
+        var format = new TestKeyValueFormat();
         var file = tempDir.resolve("unicode.kv");
 
         var entries = new LinkedHashMap<String, WriteNode>();
@@ -74,10 +42,27 @@ public class ConfigFormatTests {
     }
 
     @Test
+    public void testIndentConfiguration() {
+        var format = new TestKeyValueFormat();
+        assertEquals(2, format.indent());
+        assertEquals("", format.indentString(0));
+        assertEquals("  ", format.indentString(1));
+        assertEquals("    ", format.indentString(2));
+
+        format.indent(4);
+        assertEquals(4, format.indent());
+        assertEquals("    ", format.indentString(1));
+        assertEquals("        ", format.indentString(2));
+
+        assertThrows(IllegalArgumentException.class, () -> format.indent(0));
+        assertThrows(IllegalArgumentException.class, () -> format.indent(-2));
+    }
+
+    @Test
     public void testWriteNodeImmutabilityAndComments() {
         Map<String, WriteNode> mutable = new LinkedHashMap<>();
         mutable.put("a", WriteNode.Value.of(1));
-        WriteNode.Section section = new WriteNode.Section(mutable, new CommentMeta("H", "D", "F"));
+        var section = new WriteNode.Section(mutable, new CommentMeta("H", "D", "F"));
         mutable.put("b", WriteNode.Value.of(2));
 
         assertEquals(1, section.entries().size());

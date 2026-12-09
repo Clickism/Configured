@@ -219,14 +219,12 @@ public interface Codecs {
                 }
                 var result = new LinkedHashMap<K, V>(map.size());
                 for (var entry : map.entrySet()) {
-                    // Decode key
                     K key;
                     try {
-                        key = keyCodec.decode(entry.getKey());
+                        key = decodeMapKey(keyCodec, entry.getKey());
                     } catch (CodecException e) {
                         throw new CodecException("Invalid map key '" + entry.getKey() + "': " + e.getMessage(), e);
                     }
-                    // Decode value
                     V value;
                     try {
                         value = valueCodec.decode(entry.getValue());
@@ -338,6 +336,48 @@ public interface Codecs {
             },
             value -> value
         );
+    }
+
+    /**
+     * Decodes a map key, falling back to parsing scalar string representations (boolean, integer,
+     * floating-point) when the format serialized a non-string key as a JSON/YAML string.
+     */
+    private static <K> K decodeMapKey(Codec<K> keyCodec, Object rawKey) throws CodecException {
+        try {
+            return keyCodec.decode(rawKey);
+        } catch (CodecException original) {
+            if (!(rawKey instanceof String s)) {
+                throw original;
+            }
+            var parsed = parseScalarKey(s);
+            if (parsed == null) {
+                throw original;
+            }
+            try {
+                return keyCodec.decode(parsed);
+            } catch (CodecException ignored) {
+                throw original;
+            }
+        }
+    }
+
+    /**
+     * Attempts to parse a stringified map key as a Boolean, Long, or Double, returning null if none match.
+     */
+    private static Object parseScalarKey(String s) {
+        if ("true".equals(s)) return Boolean.TRUE;
+        if ("false".equals(s)) return Boolean.FALSE;
+        try {
+            return Long.parseLong(s);
+        } catch (NumberFormatException ignored) {
+            // Try floating-point below
+        }
+        try {
+            var d = Double.parseDouble(s);
+            return Double.isFinite(d) ? d : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     /**

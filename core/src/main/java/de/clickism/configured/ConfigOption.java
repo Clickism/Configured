@@ -29,8 +29,7 @@ import java.util.stream.Collectors;
  * @param <T> the value type of this option
  */
 public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
-    private final String key;
-    private final String fullKey;
+    private final ConfigPath path;
     private final Set<String> alternativeKeys = new LinkedHashSet<>();
 
     private final T defaultValue;
@@ -50,27 +49,28 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      * @param defaultValue the default value
      */
     public ConfigOption(@NotNull String key, @NotNull T defaultValue) {
-        this(key, key, defaultValue, Codecs.inferredFrom(defaultValue), null);
+        this(ConfigPath.of(key), defaultValue, Codecs.inferredFrom(defaultValue), null);
     }
 
     /**
-     * Creates a config option with an explicit codec and optional event bus.
+     * Creates a config option with an explicit path, codec, and optional event bus.
      *
-     * @param key          the local key within its section
-     * @param fullKey      the full dot-separated key path
+     * @param path         the non-root path of this option
      * @param defaultValue the default value
      * @param codec        the codec for encoding and decoding values
      * @param eventBus     optional event bus
      */
     public ConfigOption(
-        @NotNull String key,
-        @NotNull String fullKey,
+        @NotNull ConfigPath path,
         @NotNull T defaultValue,
         @NotNull Codec<T> codec,
         @Nullable ConfigEventBus eventBus
     ) {
-        this.key = Objects.requireNonNull(key, "key must not be null");
-        this.fullKey = Objects.requireNonNull(fullKey, "fullKey must not be null");
+        Objects.requireNonNull(path, "path must not be null");
+        if (path.isRoot()) {
+            throw new IllegalArgumentException("ConfigOption cannot use root path");
+        }
+        this.path = path;
         this.defaultValue = Objects.requireNonNull(defaultValue, "defaultValue must not be null");
         this.codec = Objects.requireNonNull(codec, "codec must not be null");
         this.eventBus = eventBus;
@@ -161,8 +161,6 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
         return codec.encode(value);
     }
 
-    // Metadata & comments
-
     /**
      * Gets the description of this option.
      *
@@ -223,7 +221,14 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
         return this;
     }
 
-    // Keys
+    /**
+     * Gets the path of this option within the config tree.
+     *
+     * @return the config path
+     */
+    public @NotNull ConfigPath configPath() {
+        return path;
+    }
 
     /**
      * Gets the local key within its parent section.
@@ -231,7 +236,7 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      * @return the local key
      */
     public @NotNull String key() {
-        return key;
+        return Objects.requireNonNull(path.key());
     }
 
     /**
@@ -240,7 +245,7 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      * @return the full key path
      */
     public @NotNull String fullKey() {
-        return fullKey;
+        return Objects.requireNonNull(path.fullKey());
     }
 
     /**
@@ -283,10 +288,8 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      * @return the keys
      */
     public @NotNull Keys keys() {
-        return new Keys(key, List.copyOf(alternativeKeys));
+        return new Keys(key(), List.copyOf(alternativeKeys));
     }
-
-    // Events
 
     /**
      * Registers an event handler for the specified event type.
@@ -297,7 +300,7 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      */
     public ConfigOption<T> on(@NotNull ConfigEventType event, @NotNull ConfigEventHandler<T> handler) {
         if (eventBus == null) {
-            Configured.LOGGER.warning("ConfigOption '" + fullKey + "' is not attached to a Config. Cannot add event handler.");
+            Configured.LOGGER.warning("ConfigOption '" + path + "' is not attached to a Config. Cannot add event handler.");
             return this;
         }
         eventBus.registerHandler(this, handler, event);
@@ -344,8 +347,12 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
         return on(ConfigEventType.RESET, handler);
     }
 
-    // Internal load/save hooks (package-private, called by ConfigSection/Config)
-
+    /**
+     * Loads and decodes this option's value from {@code rawMap}, trying the primary key and then
+     * any alternative/generated keys. Resets to default if missing or invalid.
+     *
+     * @return the key that matched in {@code rawMap}, or null if none matched
+     */
     @Nullable String loadFrom(@NotNull Map<String, Object> rawMap, @NotNull KeyGenerator keyGenerator) {
         this.value = null;
         var generatedKeys = keyGenerator.generateKeys(keys());
@@ -356,7 +363,7 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
             try {
                 var decoded = codec.decode(rawValue);
                 if (!isPrimary) {
-                    Configured.LOGGER.info("Loading from alternative key \"" + candidate + "\" for option '" + fullKey + "'");
+                    Configured.LOGGER.info("Loading from alternative key \"" + candidate + "\" for option '" + path + "'");
                 }
                 this.value = decoded;
                 return candidate;
@@ -364,7 +371,7 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
                 if (isPrimary) {
                     Configured.LOGGER.log(
                         Level.WARNING,
-                        "Invalid value for option \"" + fullKey + "\" (" + e.getMessage() + "), using default value!"
+                        "Invalid value for option \"" + path + "\" (" + e.getMessage() + "), using default value!"
                     );
                     return candidate;
                 }
@@ -373,6 +380,10 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
         return null;
     }
 
+    /**
+     * Returns whether this option should be included when saving under {@code policies}.
+     * Hidden options are omitted while equal to their default unless {@link SavePolicy#SAVE_HIDDEN} is active.
+     */
     boolean shouldSave(@NotNull Set<SavePolicy> policies) {
         if (!hidden || policies.contains(SavePolicy.SAVE_HIDDEN)) {
             return true;
@@ -381,6 +392,9 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
         return current != null && !Objects.equals(current, defaultValue);
     }
 
+    /**
+     * Encodes this option's current value and attaches formatted comments as a {@link WriteNode.Value}.
+     */
     @NotNull WriteNode.Value toWriteNode() {
         var formattedDescription = defaultFormatter == null
             ? description
@@ -389,6 +403,9 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
         return new WriteNode.Value(codec.encode(get()), comments);
     }
 
+    /**
+     * Formats a default value for display in comments, rendering collections as bracketed lists.
+     */
     private static String formatDefaultValue(Object value) {
         if (value instanceof Collection<?> collection) {
             return "[" + collection.stream()
@@ -400,17 +417,16 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
 
     @Override
     public int hashCode() {
-        return fullKey.hashCode();
+        return path.hashCode();
     }
 
     @Override
     public boolean equals(Object obj) {
-        return obj instanceof ConfigOption<?> other
-               && this.fullKey.equals(other.fullKey);
+        return obj instanceof ConfigOption<?> other && this.path.equals(other.path);
     }
 
     @Override
     public String toString() {
-        return fullKey;
+        return path.toString();
     }
 }

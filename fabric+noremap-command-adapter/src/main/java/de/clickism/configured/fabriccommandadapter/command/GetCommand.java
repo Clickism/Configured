@@ -27,9 +27,9 @@ public record GetCommand(@Nullable OnGet onGet) implements AbstractSubCommand {
                             ConfigOption<?> option = optionArg.findOptionByKey(ctx.getArgument("option", String.class));
                             var value = option.get();
                             if (onGet != null) {
-                                onGet.onGet(sender, option.primaryKey(), value);
+                                onGet.onGet(sender, option.fullKey(), value);
                             } else {
-                                success(sender, "§l\"" + option.primaryKey() + "\"§a has value: §l" + value);
+                                success(sender, "§l\"" + option.fullKey() + "\"§a has value: §l" + value);
                             }
                             return Command.SINGLE_SUCCESS;
                         })
