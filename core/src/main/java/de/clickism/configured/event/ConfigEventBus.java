@@ -8,17 +8,18 @@ package de.clickism.configured.event;
 
 import de.clickism.configured.ConfigOption;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Event bus for configuration events.
+ * Thread-safe event bus for configuration events.
  */
 public class ConfigEventBus {
 
-    private final Map<ConfigOption<?>, Map<ConfigEventType, List<ConfigEventHandler<?>>>> handlers = new HashMap<>();
+    private final Map<ConfigOption<?>, Map<ConfigEventType, List<ConfigEventHandler<?>>>> handlers =
+            new ConcurrentHashMap<>();
 
     /**
      * Registers an event handler for a specific config option and event type.
@@ -30,8 +31,8 @@ public class ConfigEventBus {
      */
     public <T> void registerHandler(ConfigOption<T> option, ConfigEventHandler<T> handler, ConfigEventType type) {
         handlers
-                .computeIfAbsent(option, k -> new HashMap<>())
-                .computeIfAbsent(type, k -> new ArrayList<>())
+                .computeIfAbsent(option, k -> new ConcurrentHashMap<>())
+                .computeIfAbsent(type, k -> new CopyOnWriteArrayList<>())
                 .add(handler);
     }
 
@@ -53,9 +54,10 @@ public class ConfigEventBus {
      */
     @SuppressWarnings("unchecked")
     private <T> void triggerSingle(ConfigOption<T> option, Object value, ConfigEventType type) {
-        var eventHandlers = handlers
-                .getOrDefault(option, Map.of())
-                .getOrDefault(type, List.of());
+        var byType = handlers.get(option);
+        if (byType == null) return;
+        var eventHandlers = byType.get(type);
+        if (eventHandlers == null) return;
         for (var handler : eventHandlers) {
             var typedHandler = (ConfigEventHandler<T>) handler;
             typedHandler.handle((T) value);
@@ -69,7 +71,10 @@ public class ConfigEventBus {
      * @param type   the event type
      */
     public void clearHandlers(ConfigOption<?> option, ConfigEventType type) {
-        handlers.getOrDefault(option, Map.of()).remove(type);
+        var byType = handlers.get(option);
+        if (byType != null) {
+            byType.remove(type);
+        }
     }
 
     /**

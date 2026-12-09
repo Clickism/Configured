@@ -6,272 +6,411 @@
 
 package de.clickism.configured;
 
+import de.clickism.configured.codec.Codec;
+import de.clickism.configured.codec.CodecException;
+import de.clickism.configured.codec.Codecs;
+import de.clickism.configured.comments.DefaultFormatter;
+import de.clickism.configured.comments.HeaderFooter;
+import de.clickism.configured.event.ConfigEventBus;
 import de.clickism.configured.event.ConfigEventHandler;
 import de.clickism.configured.event.ConfigEventType;
+import de.clickism.configured.format.CommentMeta;
+import de.clickism.configured.format.WriteNode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.*;
+import java.util.logging.Level;
+import java.util.stream.Collectors;
 
 /**
- * Represents a config option.
- * <p>
- * Overrides the {@link #hashCode()} method to return the hash code of the key.
+ * Represents a strongly-typed configuration option.
  *
- * @param <T> the type of the config option
+ * @param <T> the value type of this option
  */
-public class ConfigOption<T> extends ConfigOptionMeta<ConfigOption<T>> {
-    private final String primaryKey;
-    private final Set<String> alternativeKeys = new HashSet<>();
+public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
+    private final String key;
+    private final String fullKey;
+    private final Set<String> alternativeKeys = new LinkedHashSet<>();
 
     private final T defaultValue;
-    private Caster<T> caster;
+    private final @Nullable ConfigEventBus eventBus;
+    private Codec<T> codec;
 
-    private final @Nullable Config config;
+    private @Nullable String description;
+    private @Nullable DefaultFormatter defaultFormatter;
+    private boolean hidden;
+
+    private volatile @Nullable T value;
 
     /**
-     * Creates a new config option with an inferred caster.
+     * Creates a standalone option with an inferred codec.
      *
-     * @param primaryKey   the key of the config option
-     * @param defaultValue the default value of the config option
-     * @param config       the config this option belongs to
+     * @param key          the key of the option
+     * @param defaultValue the default value
      */
-    public ConfigOption(String primaryKey, @NotNull T defaultValue, @Nullable Config config) {
-        this.primaryKey = primaryKey;
-        this.defaultValue = defaultValue;
-        this.caster = Caster.primitiveOf(defaultValue);
-        this.config = config;
+    public ConfigOption(@NotNull String key, @NotNull T defaultValue) {
+        this(key, key, defaultValue, Codecs.inferredFrom(defaultValue), null);
     }
 
     /**
-     * Gets the value of the config option.
+     * Creates a config option with an explicit codec and optional event bus.
      *
-     * @return the value of the config option
+     * @param key          the local key within its section
+     * @param fullKey      the full dot-separated key path
+     * @param defaultValue the default value
+     * @param codec        the codec for encoding and decoding values
+     * @param eventBus     optional event bus
      */
-    public T get() {
-        if (config == null) {
-            Configured.LOGGER.warning("ConfigOption '" + primaryKey + "' does not have a Config instance. Using default value.");
+    public ConfigOption(
+        @NotNull String key,
+        @NotNull String fullKey,
+        @NotNull T defaultValue,
+        @NotNull Codec<T> codec,
+        @Nullable ConfigEventBus eventBus
+    ) {
+        this.key = Objects.requireNonNull(key, "key must not be null");
+        this.fullKey = Objects.requireNonNull(fullKey, "fullKey must not be null");
+        this.defaultValue = Objects.requireNonNull(defaultValue, "defaultValue must not be null");
+        this.codec = Objects.requireNonNull(codec, "codec must not be null");
+        this.eventBus = eventBus;
+    }
+
+    /**
+     * Gets the current value, or the default value if not set.
+     *
+     * @return the current value
+     */
+    public @NotNull T get() {
+        var current = value;
+        return current != null ? current : defaultValue;
+    }
+
+    /**
+     * Gets the explicitly set/loaded value, or null if using the default.
+     *
+     * @return the current value, or null
+     */
+    public @Nullable T getOrNull() {
+        return value;
+    }
+
+    /**
+     * Sets the value of this option and notifies {@link ConfigEventType#CHANGE} listeners.
+     * Passing null clears the value so it falls back to the default.
+     *
+     * @param value the new value, or null
+     */
+    public void set(@Nullable T value) {
+        this.value = value;
+        if (eventBus != null) {
+            eventBus.trigger(this, get(), ConfigEventType.CHANGE);
         }
-        return config.get(this);
     }
 
     /**
-     * Sets the value of the config option.
-     *
-     * @param value the value to set
-     */
-    public void set(T value) {
-        if (config == null) {
-            Configured.LOGGER.warning("ConfigOption '" + primaryKey + "' does not have a Config instance. Cannot set value.");
-            return;
-        }
-        config.set(this, value);
-    }
-
-    /**
-     * Resets the value of the config option to its default value.
+     * Resets this option to its default value and notifies {@link ConfigEventType#RESET}
+     * and {@link ConfigEventType#CHANGE} listeners.
      */
     public void reset() {
-        if (config == null) {
-            Configured.LOGGER.warning("ConfigOption '" + primaryKey + "' does not have a Config instance. Cannot reset value.");
-            return;
+        this.value = null;
+        if (eventBus != null) {
+            eventBus.trigger(this, defaultValue, ConfigEventType.RESET, ConfigEventType.CHANGE);
         }
-        config.reset(this);
     }
 
     /**
-     * Sets the caster for this config option.
+     * Sets the codec for this option.
      *
-     * @param caster the caster to set
-     * @return this config option
+     * @param codec the codec
+     * @return this option
      */
-    public ConfigOption<T> withCaster(Caster<T> caster) {
-        this.caster = caster;
+    public ConfigOption<T> withCodec(@NotNull Codec<T> codec) {
+        this.codec = Objects.requireNonNull(codec, "codec must not be null");
         return this;
     }
 
     /**
-     * Gets the caster for this config option.
+     * Gets the codec for this option.
      *
-     * @return the caster
+     * @return the codec
      */
-    public Caster<T> caster() {
-        return this.caster;
+    public @NotNull Codec<T> codec() {
+        return codec;
     }
 
     /**
-     * Sets the caster for this config option to a list of the given element type.
-     * <p>
-     * See {@link Caster#listOf(Caster)} for more information.
+     * Decodes a raw value using this option's codec.
      *
-     * @param elementType the element type of the list
-     * @return this config option
+     * @param raw the raw value
+     * @return the decoded value
+     * @throws CodecException if decoding fails
      */
-    @SuppressWarnings("unchecked")
-    public ConfigOption<T> listOf(Class<?> elementType) {
-        this.caster = (Caster<T>) Caster.listOf(elementType);
+    public @NotNull T decode(Object raw) throws CodecException {
+        return codec.decode(raw);
+    }
+
+    /**
+     * Encodes a value using this option's codec.
+     *
+     * @param value the value to encode
+     * @return the encoded value
+     * @throws CodecException if encoding fails
+     */
+    public @NotNull Object encode(@NotNull T value) throws CodecException {
+        return codec.encode(value);
+    }
+
+    // Metadata & comments
+
+    /**
+     * Gets the description of this option.
+     *
+     * @return the description, or null
+     */
+    public @Nullable String description() {
+        return description;
+    }
+
+    /**
+     * Sets the description of this option.
+     *
+     * @param description the description
+     * @return this option
+     */
+    public ConfigOption<T> description(@Nullable String description) {
+        this.description = description != null ? description.trim() : null;
         return this;
     }
 
     /**
-     * Sets the caster for this config option to a set of the given element type.
-     * <p>
-     * See {@link Caster#setOf(Caster)} for more information.
+     * Appends the default value to the description using block style.
      *
-     * @param elementType the element type of the set
-     * @return this config option
+     * @return this option
      */
-    @SuppressWarnings("unchecked")
-    public ConfigOption<T> setOf(Class<?> elementType) {
-        this.caster = (Caster<T>) Caster.setOf(elementType);
+    public ConfigOption<T> appendDefault() {
+        return appendDefault(DefaultFormatter.block());
+    }
+
+    /**
+     * Appends the default value to the description using the given formatter.
+     *
+     * @param formatter the formatter, or null to disable
+     * @return this option
+     */
+    public ConfigOption<T> appendDefault(@Nullable DefaultFormatter formatter) {
+        this.defaultFormatter = formatter;
         return this;
     }
 
     /**
-     * Sets the caster for this config option to a map of the given key and value types.
-     * <p>
-     * See {@link Caster#mapOf(Caster, Caster)} for more
+     * Checks if this option is hidden.
      *
-     * @param keyType   the key type of the map
-     * @param valueType the value type of the map
-     * @return this config option
+     * @return true if hidden
      */
-    @SuppressWarnings("unchecked")
-    public ConfigOption<T> mapOf(Class<?> keyType, Class<?> valueType) {
-        this.caster = (Caster<T>) Caster.mapOf(keyType, valueType);
+    public boolean hidden() {
+        return hidden;
+    }
+
+    /**
+     * Marks this option as hidden (loaded normally, but omitted when saving default values).
+     *
+     * @param hidden whether this option is hidden
+     * @return this option
+     */
+    public ConfigOption<T> hidden(boolean hidden) {
+        this.hidden = hidden;
         return this;
     }
 
+    // Keys
+
     /**
-     * Casts the given object to the type of this config option.
+     * Gets the local key within its parent section.
      *
-     * @param object the object to cast
-     * @return the cast object
-     * @throws ClassCastException if the object cannot be cast to the type of this config option
+     * @return the local key
      */
-    public T cast(Object object) throws ClassCastException {
-        return caster.cast(object);
+    public @NotNull String key() {
+        return key;
     }
 
     /**
-     * Gets the key of the config option.
+     * Gets the full dot-separated key path (e.g. {@code "database.port"}).
      *
-     * @return the key of the config option
+     * @return the full key path
      */
-    public String primaryKey() {
-        return primaryKey;
+    public @NotNull String fullKey() {
+        return fullKey;
     }
 
     /**
-     * Gets the default value of the config option.
+     * Gets the default value of this option.
      *
-     * @return the default value of the config option
+     * @return the default value
      */
-    public T defaultValue() {
+    public @NotNull T defaultValue() {
         return defaultValue;
     }
 
     /**
-     * Adds an event handler for the specified event type.
+     * Adds an alternative key for backward compatibility.
      *
-     * @param event   the event type
-     * @param handler the event handler
-     * @return this config option
+     * @param key the alternative key
+     * @return this option
      */
-    public ConfigOption<T> on(ConfigEventType event, ConfigEventHandler<T> handler) {
-        if (config == null) {
-            Configured.LOGGER.warning("ConfigOption '" + primaryKey + "' does not have a Config instance. Cannot add event handler.");
-            return this;
-        }
-        config.eventBus().registerHandler(this, handler, event);
+    public ConfigOption<T> alternativeKey(@NotNull String key) {
+        alternativeKeys.add(Objects.requireNonNull(key, "key must not be null"));
         return this;
     }
 
     /**
-     * Adds an event handler for when the config option is loaded.
+     * Adds multiple alternative keys for backward compatibility.
+     *
+     * @param keys the alternative keys
+     * @return this option
+     */
+    public ConfigOption<T> alternativeKeys(@NotNull Collection<String> keys) {
+        Objects.requireNonNull(keys, "keys must not be null");
+        for (var alt : keys) {
+            alternativeKey(alt);
+        }
+        return this;
+    }
+
+    /**
+     * Gets the primary and alternative local keys.
+     *
+     * @return the keys
+     */
+    public @NotNull Keys keys() {
+        return new Keys(key, List.copyOf(alternativeKeys));
+    }
+
+    // Events
+
+    /**
+     * Registers an event handler for the specified event type.
+     *
+     * @param event   the event type
+     * @param handler the event handler
+     * @return this option
+     */
+    public ConfigOption<T> on(@NotNull ConfigEventType event, @NotNull ConfigEventHandler<T> handler) {
+        if (eventBus == null) {
+            Configured.LOGGER.warning("ConfigOption '" + fullKey + "' is not attached to a Config. Cannot add event handler.");
+            return this;
+        }
+        eventBus.registerHandler(this, handler, event);
+        return this;
+    }
+
+    /**
+     * Registers a handler for when this option is loaded.
      *
      * @param handler the event handler
-     * @return this config option
+     * @return this option
      */
-    public ConfigOption<T> onLoad(ConfigEventHandler<T> handler) {
+    public ConfigOption<T> onLoad(@NotNull ConfigEventHandler<T> handler) {
         return on(ConfigEventType.LOAD, handler);
     }
 
     /**
-     * Adds an event handler for when the config option changes.
+     * Registers a handler for when this option changes (including load and reset).
      *
      * @param handler the event handler
-     * @return this config option
+     * @return this option
      */
-    public ConfigOption<T> onChange(ConfigEventHandler<T> handler) {
+    public ConfigOption<T> onChange(@NotNull ConfigEventHandler<T> handler) {
         return on(ConfigEventType.CHANGE, handler);
     }
 
     /**
-     * Adds an event handler for when the config option is saved.
+     * Registers a handler for when this option is saved.
      *
      * @param handler the event handler
-     * @return this config option
+     * @return this option
      */
-    public ConfigOption<T> onSave(ConfigEventHandler<T> handler) {
+    public ConfigOption<T> onSave(@NotNull ConfigEventHandler<T> handler) {
         return on(ConfigEventType.SAVE, handler);
     }
 
     /**
-     * Adds an event handler for when the config option is reset.
+     * Registers a handler for when this option is reset.
      *
      * @param handler the event handler
-     * @return this config option
+     * @return this option
      */
-    public ConfigOption<T> onReset(ConfigEventHandler<T> handler) {
+    public ConfigOption<T> onReset(@NotNull ConfigEventHandler<T> handler) {
         return on(ConfigEventType.RESET, handler);
     }
 
-    /**
-     * Adds an alternative key for the config option.
-     * See {@link Keys} for more information.
-     *
-     * @param key the alternative key to add
-     * @return this config option
-     */
-    public ConfigOption<T> alternativeKey(String key) {
-        this.alternativeKeys.add(key);
-        return this;
+    // Internal load/save hooks (package-private, called by ConfigSection/Config)
+
+    @Nullable String loadFrom(@NotNull Map<String, Object> rawMap, @NotNull KeyGenerator keyGenerator) {
+        this.value = null;
+        var generatedKeys = keyGenerator.generateKeys(keys());
+        for (var candidate : generatedKeys) {
+            if (!rawMap.containsKey(candidate)) continue;
+            var isPrimary = candidate.equals(generatedKeys.primary());
+            var rawValue = rawMap.get(candidate);
+            try {
+                var decoded = codec.decode(rawValue);
+                if (!isPrimary) {
+                    Configured.LOGGER.info("Loading from alternative key \"" + candidate + "\" for option '" + fullKey + "'");
+                }
+                this.value = decoded;
+                return candidate;
+            } catch (CodecException e) {
+                if (isPrimary) {
+                    Configured.LOGGER.log(
+                        Level.WARNING,
+                        "Invalid value for option \"" + fullKey + "\" (" + e.getMessage() + "), using default value!"
+                    );
+                    return candidate;
+                }
+            }
+        }
+        return null;
     }
 
-    /**
-     * Adds alternative keys for the config option.
-     * See {@link Keys} for more information.
-     *
-     * @param keys the alternative keys to add
-     * @return this config option
-     */
-    public ConfigOption<T> alternativeKeys(Collection<String> keys) {
-        this.alternativeKeys.addAll(keys);
-        return this;
+    boolean shouldSave(@NotNull Set<SavePolicy> policies) {
+        if (!hidden || policies.contains(SavePolicy.SAVE_HIDDEN)) {
+            return true;
+        }
+        var current = value;
+        return current != null && !Objects.equals(current, defaultValue);
     }
 
-    /**
-     * Gets the keys of the config option.
-     *
-     * @return the keys of the config option
-     */
-    public Keys keys() {
-        return new Keys(primaryKey, new ArrayList<>(alternativeKeys));
+    @NotNull WriteNode.Value toWriteNode() {
+        var formattedDescription = defaultFormatter == null
+            ? description
+            : defaultFormatter.format(description != null ? description : "", formatDefaultValue(defaultValue));
+        var comments = new CommentMeta(header(), formattedDescription, footer());
+        return new WriteNode.Value(codec.encode(get()), comments);
     }
 
-    // Overrides
+    private static String formatDefaultValue(Object value) {
+        if (value instanceof Collection<?> collection) {
+            return "[" + collection.stream()
+                .map(ConfigOption::formatDefaultValue)
+                .collect(Collectors.joining(", ")) + "]";
+        }
+        return String.valueOf(value);
+    }
 
     @Override
     public int hashCode() {
-        return primaryKey.hashCode();
+        return fullKey.hashCode();
     }
 
     @Override
     public boolean equals(Object obj) {
-        return obj instanceof ConfigOption<?> other && this.primaryKey.equals(other.primaryKey);
+        return obj instanceof ConfigOption<?> other
+               && this.fullKey.equals(other.fullKey);
+    }
+
+    @Override
+    public String toString() {
+        return fullKey;
     }
 }

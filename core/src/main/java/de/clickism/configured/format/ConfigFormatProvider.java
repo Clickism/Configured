@@ -29,12 +29,12 @@ public abstract class ConfigFormatProvider {
      *                                  or if no format is found for the extension
      */
     public static @NotNull ConfigFormat getFormat(String path, Class<?> caller) throws IllegalArgumentException {
-        String extension = path.contains(".") ? path.substring(path.lastIndexOf('.') + 1) : null;
+        var extension = extractExtension(path);
         if (extension == null) {
             throw new IllegalArgumentException("Path must have an extension: " + path);
         }
-        for (ConfigFormatProvider formatExtension : getFormatProviders(caller)) {
-            ConfigFormat format = formatExtension.getFormatFor(extension);
+        for (var formatExtension : getFormatProviders(caller)) {
+            var format = formatExtension.getFormatFor(extension);
             if (format != null) {
                 return format;
             }
@@ -42,8 +42,24 @@ public abstract class ConfigFormatProvider {
         throw new IllegalArgumentException("No format found for extension: " + extension);
     }
 
+    /**
+     * Extracts the lowercase file extension from a path, or null if none is present.
+     *
+     * @param path the file path
+     * @return the lowercase extension without the leading dot, or null
+     */
+    public static @Nullable String extractExtension(String path) {
+        if (path == null || path.isEmpty()) return null;
+        var lastSeparator = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        var lastDot = path.lastIndexOf('.');
+        if (lastDot <= lastSeparator || lastDot == path.length() - 1) {
+            return null;
+        }
+        return path.substring(lastDot + 1).toLowerCase(java.util.Locale.ROOT);
+    }
+
     private static Iterable<ConfigFormatProvider> getFormatProviders(Class<?> caller) {
-        ClassLoader classLoader = caller.getClassLoader();
+        var classLoader = caller.getClassLoader();
         return ServiceLoader.load(ConfigFormatProvider.class, classLoader);
     }
 
