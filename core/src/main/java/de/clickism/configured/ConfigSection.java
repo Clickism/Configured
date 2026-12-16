@@ -72,6 +72,34 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
     }
 
     /**
+     * Resolves a child section from {@code parentRaw} trying its primary key and any
+     * alternative/generated keys whose value is a map.
+     *
+     * @return the key that matched in {@code parentRaw}, or null if no map entry matched
+     */
+    private static @Nullable String loadChildSection(
+        ConfigSection child,
+        Map<String, Object> parentRaw,
+        KeyGenerator keyGenerator
+    ) {
+        var primary = Objects.requireNonNull(child.key());
+        var candidates = keyGenerator.generateKeys(new Keys(primary, List.copyOf(child.alternativeKeys)));
+        for (var candidate : candidates) {
+            if (!parentRaw.containsKey(candidate)) continue;
+            var rawVal = parentRaw.get(candidate);
+            if (rawVal instanceof Map<?, ?> map) {
+                if (!candidate.equals(candidates.primary())) {
+                    Configured.LOGGER.info("Loading section '" + child.path + "' from alternative key \"" + candidate + "\"");
+                }
+                child.loadFrom(ConfigIO.normalizeMap(map), keyGenerator);
+                return candidate;
+            }
+        }
+        child.loadFrom(Map.of(), keyGenerator);
+        return null;
+    }
+
+    /**
      * Creates and registers an option with an automatically inferred {@link Codec}.
      *
      * @param key          the key of the option within this section
@@ -492,7 +520,9 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      */
     public <T> @NotNull T getOrDefault(@NotNull String key, @NotNull T defaultValue, @NotNull Codec<T> codec) {
         var value = getOrNull(key, codec);
-        return value != null ? value : defaultValue;
+        return value != null
+            ? value
+            : defaultValue;
     }
 
     /**
@@ -881,7 +911,9 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @return this section
      */
     public ConfigSection description(@Nullable String description) {
-        this.description = description != null ? description.trim() : null;
+        this.description = description != null
+            ? description.trim()
+            : null;
         return this;
     }
 
@@ -933,7 +965,9 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      */
     private @Nullable DefaultFormatter effectiveDefaultFormatter() {
         if (defaultFormatter != null) return defaultFormatter;
-        return parent != null ? parent.effectiveDefaultFormatter() : null;
+        return parent != null
+            ? parent.effectiveDefaultFormatter()
+            : null;
     }
 
     /**
@@ -1001,34 +1035,6 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
             }
         }
         this.migratedKeys = Collections.unmodifiableSet(migrated);
-    }
-
-    /**
-     * Resolves a child section from {@code parentRaw} trying its primary key and any
-     * alternative/generated keys whose value is a map.
-     *
-     * @return the key that matched in {@code parentRaw}, or null if no map entry matched
-     */
-    private static @Nullable String loadChildSection(
-        ConfigSection child,
-        Map<String, Object> parentRaw,
-        KeyGenerator keyGenerator
-    ) {
-        var primary = Objects.requireNonNull(child.key());
-        var candidates = keyGenerator.generateKeys(new Keys(primary, List.copyOf(child.alternativeKeys)));
-        for (var candidate : candidates) {
-            if (!parentRaw.containsKey(candidate)) continue;
-            var rawVal = parentRaw.get(candidate);
-            if (rawVal instanceof Map<?, ?> map) {
-                if (!candidate.equals(candidates.primary())) {
-                    Configured.LOGGER.info("Loading section '" + child.path + "' from alternative key \"" + candidate + "\"");
-                }
-                child.loadFrom(ConfigIO.normalizeMap(map), keyGenerator);
-                return candidate;
-            }
-        }
-        child.loadFrom(Map.of(), keyGenerator);
-        return null;
     }
 
     /**

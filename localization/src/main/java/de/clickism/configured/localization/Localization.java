@@ -39,6 +39,7 @@ public class Localization {
     private @Nullable Versioning versioning;
     private DeployPolicy deployPolicy = DeployPolicy.MERGE_ON_UPDATE;
     private @Nullable ResourceProvider resourceProvider;
+    private volatile @Nullable Set<String> availableLanguages;
 
     /**
      * Creates a new Localization instance with the given file generator and format.
@@ -198,6 +199,7 @@ public class Localization {
             Objects.requireNonNull(clazz, "clazz must not be null"),
             Objects.requireNonNull(pathGenerator, "pathGenerator must not be null")
         );
+        this.availableLanguages = null;
         return this;
     }
 
@@ -215,6 +217,30 @@ public class Localization {
         @NotNull DeployPolicy policy
     ) {
         return deployPolicy(policy).resourceProvider(clazz, pathGenerator);
+    }
+
+    /**
+     * Automatically discovers all language codes bundled as classpath resources matching the
+     * configured {@link #resourceProvider(Class, Function)}.
+     * <p>
+     * Works with filesystem resource directories, packaged JAR archives (including JARs without
+     * explicit directory entries), and custom NIO filesystems. Can be called before {@link #load}
+     * (for example, to populate a configuration option's description with supported languages).
+     *
+     * @return an unmodifiable, alphabetically sorted set of discovered language codes,
+     *         or an empty set if no resource provider is configured or no matching resources exist
+     */
+    public @NotNull Set<String> availableLanguages() {
+        var provider = resourceProvider;
+        if (provider == null) {
+            return Set.of();
+        }
+        var cached = availableLanguages;
+        if (cached == null) {
+            cached = ResourceLanguageDiscoverer.discover(provider.clazz(), provider.pathGenerator());
+            availableLanguages = cached;
+        }
+        return cached;
     }
 
     /**

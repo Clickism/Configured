@@ -8,6 +8,7 @@ package de.clickism.configured.format;
 
 import de.clickism.configured.Config;
 import de.clickism.configured.DeployPolicy;
+import de.clickism.configured.format.properties.PropertiesFormat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

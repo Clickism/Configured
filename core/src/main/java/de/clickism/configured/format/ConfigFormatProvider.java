@@ -17,7 +17,7 @@ import java.util.ServiceLoader;
  */
 public abstract class ConfigFormatProvider {
     private static final StackWalker STACK_WALKER =
-            StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+        StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
     /**
      * Gets the configuration format for a given file path.
@@ -70,10 +70,10 @@ public abstract class ConfigFormatProvider {
      */
     public static Class<?> getCallerClass() {
         return STACK_WALKER.walk(frames ->
-                frames.skip(2)
-                        .findFirst()
-                        .map(StackWalker.StackFrame::getDeclaringClass)
-                        .orElseThrow(() -> new IllegalStateException("Caller class not found"))
+            frames.skip(2)
+                .findFirst()
+                .map(StackWalker.StackFrame::getDeclaringClass)
+                .orElseThrow(() -> new IllegalStateException("Caller class not found"))
         );
     }
 

@@ -32,7 +32,9 @@ public interface DefaultFormatter {
      */
     static DefaultFormatter block(String prefix) {
         return (description, value) -> {
-            String newLine = !description.isEmpty() ? "\n" : "";
+            String newLine = !description.isEmpty()
+                ? "\n"
+                : "";
             return description + newLine + prefix + ": " + value;
         };
     }
@@ -65,7 +67,9 @@ public interface DefaultFormatter {
      */
     static DefaultFormatter inline(String prefix, boolean parentheses) {
         return (description, value) -> {
-            String space = !description.isEmpty() ? " " : "";
+            String space = !description.isEmpty()
+                ? " "
+                : "";
             if (parentheses) {
                 return description + space + "(" + prefix + ": " + value + ")";
             } else {

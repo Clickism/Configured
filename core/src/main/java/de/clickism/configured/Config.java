@@ -281,7 +281,9 @@ public class Config extends ConfigSection {
      */
     public @NotNull Versioning versioning() {
         if (versioning != null) return versioning;
-        return resourceSource != null ? Versioning.auto() : Versioning.none();
+        return resourceSource != null
+            ? Versioning.auto()
+            : Versioning.none();
     }
 
     /**
@@ -347,7 +349,9 @@ public class Config extends ConfigSection {
      * @return the path, or null
      */
     public @Nullable Path path() {
-        return file != null ? file.toPath() : null;
+        return file != null
+            ? file.toPath()
+            : null;
     }
 
     /**

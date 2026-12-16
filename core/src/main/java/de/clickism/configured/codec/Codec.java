@@ -9,12 +9,12 @@ package de.clickism.configured.codec;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
 /**
- * Bidirectional converter between raw configuration values (primitives, strings, lists, maps)
- * and typed Java values.
+ * Codec for encoding and decoding configuration values to and from raw objects (primitives, strings, lists, maps).
  *
  * @param <T> the target Java type
  */
@@ -32,11 +32,13 @@ public interface Codec<T> {
         @NotNull Function<Object, T> decode,
         @NotNull Function<T, Object> encode
     ) {
+        Objects.requireNonNull(decode, "Decode function must not be null");
+        Objects.requireNonNull(encode, "Encode function must not be null");
         return new Codec<>() {
             @Override
-            public @NotNull T decode(Object raw) throws CodecException {
+            public @NotNull T decode(@NotNull Object raw) throws CodecException {
                 if (raw == null) {
-                    throw new CodecException("Cannot decode null value");
+                    throw new CodecException("Raw value must not be null");
                 }
                 try {
                     var result = decode.apply(raw);
@@ -53,6 +55,9 @@ public interface Codec<T> {
 
             @Override
             public @NotNull Object encode(@NotNull T value) throws CodecException {
+                if (value == null) {
+                    throw new CodecException("Value must not be null");
+                }
                 try {
                     var result = encode.apply(value);
                     if (result == null) {
@@ -75,11 +80,10 @@ public interface Codec<T> {
      * @return the decoded value of type T
      * @throws CodecException if decoding fails
      */
-    @NotNull T decode(Object raw) throws CodecException;
+    @NotNull T decode(@NotNull Object raw) throws CodecException;
 
     /**
-     * Encodes a value of type T into a format-safe raw object
-     * (primitive, String, List, or Map).
+     * Encodes a value of type T into a raw object.
      *
      * @param value the value to encode
      * @return the encoded raw object
@@ -99,38 +103,23 @@ public interface Codec<T> {
         @NotNull Function<T, R> to,
         @NotNull Function<R, T> from
     ) {
-        return new Codec<>() {
-            @Override
-            public @NotNull R decode(Object raw) throws CodecException {
-                var decoded = Codec.this.decode(raw);
-                try {
-                    var mapped = to.apply(decoded);
-                    if (mapped == null) {
-                        throw new CodecException("Mapped value must not be null");
-                    }
-                    return mapped;
-                } catch (CodecException e) {
-                    throw e;
-                } catch (Exception e) {
-                    throw new CodecException("Failed to map value '" + decoded + "': " + e.getMessage(), e);
+        return of(
+            raw -> {
+                var decoded = this.decode(raw);
+                var mapped = to.apply(decoded);
+                if (mapped == null) {
+                    throw new CodecException("Mapped value must not be null");
                 }
-            }
-
-            @Override
-            public @NotNull Object encode(@NotNull R value) throws CodecException {
-                try {
-                    var original = from.apply(value);
-                    if (original == null) {
-                        throw new CodecException("Cannot encode null value");
-                    }
-                    return Codec.this.encode(original);
-                } catch (CodecException e) {
-                    throw e;
-                } catch (Exception e) {
-                    throw new CodecException("Failed to encode value '" + value + "': " + e.getMessage(), e);
+                return mapped;
+            },
+            value -> {
+                var original = from.apply(value);
+                if (original == null) {
+                    throw new CodecException("Cannot encode null value");
                 }
+                return Codec.this.encode(original);
             }
-        };
+        );
     }
 
     /**

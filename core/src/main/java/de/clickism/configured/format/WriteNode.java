@@ -15,8 +15,8 @@ import java.util.Map;
 /**
  * Format-independent tree representation passed to {@link ConfigFormat} when writing configuration files.
  * <p>
- * Every leaf {@link Value} already holds a format-safe encoded value (primitives, {@link String},
- * {@link java.util.List}, or {@link Map}) produced by a {@link de.clickism.configured.codec.Codec}.
+ * Every leaf {@link Value} already holds a format-safe encoded value produced
+ * by a {@link de.clickism.configured.codec.Codec Codec} and is ready to be written by the format.
  */
 public sealed interface WriteNode permits WriteNode.Section, WriteNode.Value {
     /**

@@ -77,13 +77,27 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
     }
 
     /**
+     * Formats a default value for display in comments, rendering collections as bracketed lists.
+     */
+    private static String formatDefaultValue(Object value) {
+        if (value instanceof Collection<?> collection) {
+            return "[" + collection.stream()
+                .map(ConfigOption::formatDefaultValue)
+                .collect(Collectors.joining(", ")) + "]";
+        }
+        return String.valueOf(value);
+    }
+
+    /**
      * Gets the current value, or the default value if not set.
      *
      * @return the current value
      */
     public @NotNull T get() {
         var current = value;
-        return current != null ? current : defaultValue;
+        return current != null
+            ? current
+            : defaultValue;
     }
 
     /**
@@ -177,7 +191,9 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      * @return this option
      */
     public ConfigOption<T> description(@Nullable String description) {
-        this.description = description != null ? description.trim() : null;
+        this.description = description != null
+            ? description.trim()
+            : null;
         return this;
     }
 
@@ -398,21 +414,11 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
     @NotNull WriteNode.Value toWriteNode() {
         var formattedDescription = defaultFormatter == null
             ? description
-            : defaultFormatter.format(description != null ? description : "", formatDefaultValue(defaultValue));
+            : defaultFormatter.format(description != null
+                ? description
+                : "", formatDefaultValue(defaultValue));
         var comments = new CommentMeta(header(), formattedDescription, footer());
         return new WriteNode.Value(codec.encode(get()), comments);
-    }
-
-    /**
-     * Formats a default value for display in comments, rendering collections as bracketed lists.
-     */
-    private static String formatDefaultValue(Object value) {
-        if (value instanceof Collection<?> collection) {
-            return "[" + collection.stream()
-                .map(ConfigOption::formatDefaultValue)
-                .collect(Collectors.joining(", ")) + "]";
-        }
-        return String.valueOf(value);
     }
 
     @Override

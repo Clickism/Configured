@@ -24,14 +24,14 @@ import java.util.stream.Stream;
  * @param alternatives The alternative keys.
  */
 public record Keys(
-        String primary,
-        List<String> alternatives
+    String primary,
+    List<String> alternatives
 ) implements Iterable<String> {
     @Override
     public @NotNull Iterator<String> iterator() {
         return Stream.concat(
-                Stream.of(primary),
-                alternatives.stream()
+            Stream.of(primary),
+            alternatives.stream()
         ).iterator();
     }
 
@@ -43,10 +43,10 @@ public record Keys(
      */
     public Keys layer(List<String> alternatives) {
         return new Keys(primary,
-                Stream.concat(
-                        this.alternatives.stream(),
-                        alternatives.stream()
-                ).toList());
+            Stream.concat(
+                this.alternatives.stream(),
+                alternatives.stream()
+            ).toList());
     }
 
 }

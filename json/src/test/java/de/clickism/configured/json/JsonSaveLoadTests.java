@@ -198,4 +198,28 @@ public class JsonSaveLoadTests {
         assertEquals(Map.of(), rEmptyMap.get());
         assertEquals(Map.of(1, "Easy", 2, "Hard"), rIntMap.get());
     }
+
+    record ServerEntry(String host, int port, Mode mode, Optional<String> label) {}
+
+    @Test
+    public void testRecordsRoundTrip(@TempDir Path tempDir) {
+        var file = tempDir.resolve("records.jsonc");
+        var defaultServer = new ServerEntry("localhost", 25565, Mode.FAST, Optional.empty());
+        var config = Config.of(file);
+        config.option("primary", defaultServer);
+        var servers = config.listOption("servers", ServerEntry.class, List.of(
+            new ServerEntry("eu.example.com", 25565, Mode.BALANCED, Optional.of("EU")),
+            new ServerEntry("us.example.com", 25566, Mode.SLOW, Optional.empty())
+        ));
+
+        config.save();
+
+        var reloaded = Config.of(file);
+        var rPrimary = reloaded.option("primary", new ServerEntry("x", 1, Mode.SLOW, Optional.of("x")));
+        var rServers = reloaded.listOption("servers", ServerEntry.class, List.of());
+        reloaded.load();
+
+        assertEquals(defaultServer, rPrimary.get());
+        assertEquals(servers.get(), rServers.get());
+    }
 }

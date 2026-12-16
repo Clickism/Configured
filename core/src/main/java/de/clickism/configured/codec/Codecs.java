@@ -12,11 +12,7 @@ import java.util.*;
 import java.util.function.Function;
 
 /**
- * Built-in {@link Codec} instances for common types,
- * including primitives, wrappers, {@link String}, {@link UUID}, and {@link Enum} types.
- * <p>
- * Also provides factory methods for {@link List}, {@link Set}, and {@link Map}
- * codecs based on element/key/value codecs.
+ * Built-in {@link Codec} instances for common Java types.
  */
 public interface Codecs {
 
@@ -25,7 +21,9 @@ public interface Codecs {
      */
     Codec<String> STRING = Codec.of(
         raw -> {
-            if (raw instanceof String s) return s;
+            if (raw instanceof String s) {
+                return s;
+            }
             throw expected("String", raw);
         },
         value -> value
@@ -36,7 +34,9 @@ public interface Codecs {
      */
     Codec<Boolean> BOOLEAN = Codec.of(
         raw -> {
-            if (raw instanceof Boolean b) return b;
+            if (raw instanceof Boolean b) {
+                return b;
+            }
             throw expected("Boolean", raw);
         },
         value -> value
@@ -77,8 +77,15 @@ public interface Codecs {
      */
     Codec<Character> CHARACTER = Codec.of(
         raw -> {
-            if (raw instanceof Character c) return c;
-            if (raw instanceof String s && s.length() == 1) return s.charAt(0);
+            if (raw instanceof Character c) {
+                return c;
+            }
+            if (raw instanceof String s) {
+                if (s.length() != 1) {
+                    throw new CodecException("Expected single-character string, got: " + s);
+                }
+                return s.charAt(0);
+            }
             throw expected("Character", raw);
         },
         String::valueOf
@@ -157,8 +164,16 @@ public interface Codecs {
             },
             list -> {
                 var encoded = new ArrayList<>(list.size());
+                var index = 0;
                 for (var element : list) {
-                    encoded.add(elementCodec.encode(element));
+                    try {
+                        encoded.add(elementCodec.encode(element));
+                    } catch (CodecException e) {
+                        throw new CodecException(
+                            "Failed to encode list element at index " + index + ": " + e.getMessage(), e
+                        );
+                    }
+                    index++;
                 }
                 return encoded;
             }
@@ -212,19 +227,24 @@ public interface Codecs {
      * @return a map codec
      */
     static <K, V> Codec<Map<K, V>> mapOf(@NotNull Codec<K> keyCodec, @NotNull Codec<V> valueCodec) {
+        Objects.requireNonNull(keyCodec, "Key codec must not be null");
+        Objects.requireNonNull(valueCodec, "Value codec must not be null");
         return Codec.of(
             raw -> {
                 if (!(raw instanceof Map<?, ?> map)) {
                     throw expected("Map", raw);
                 }
+                // Use LinkedHashMap to preserve insertion order
                 var result = new LinkedHashMap<K, V>(map.size());
                 for (var entry : map.entrySet()) {
+                    // Decode key
                     K key;
                     try {
                         key = decodeMapKey(keyCodec, entry.getKey());
                     } catch (CodecException e) {
                         throw new CodecException("Invalid map key '" + entry.getKey() + "': " + e.getMessage(), e);
                     }
+                    // Decode value
                     V value;
                     try {
                         value = valueCodec.decode(entry.getValue());
@@ -238,10 +258,21 @@ public interface Codecs {
             map -> {
                 var encoded = new LinkedHashMap<>(map.size());
                 for (var entry : map.entrySet()) {
-                    encoded.put(
-                        keyCodec.encode(entry.getKey()),
-                        valueCodec.encode(entry.getValue())
-                    );
+                    // Encode key
+                    Object encodedKey;
+                    try {
+                        encodedKey = keyCodec.encode(entry.getKey());
+                    } catch (CodecException e) {
+                        throw new CodecException("Failed to encode map key '" + entry.getKey() + "': " + e.getMessage(), e);
+                    }
+                    // Encode value
+                    Object encodedValue;
+                    try {
+                        encodedValue = valueCodec.encode(entry.getValue());
+                    } catch (CodecException e) {
+                        throw new CodecException("Failed to encode map value for key '" + entry.getKey() + "': " + e.getMessage(), e);
+                    }
+                    encoded.put(encodedKey, encodedValue);
                 }
                 return encoded;
             }
@@ -258,12 +289,47 @@ public interface Codecs {
      * @return a map codec
      */
     static <K, V> Codec<Map<K, V>> mapOf(@NotNull Class<K> keyClass, @NotNull Class<V> valueClass) {
+        Objects.requireNonNull(keyClass, "Key class must not be null");
+        Objects.requireNonNull(valueClass, "Value class must not be null");
         return mapOf(of(keyClass), of(valueClass));
     }
 
     /**
+     * Creates a reflective codec for a Java {@code record} type using exact component names.
+     * <p>
+     * Component types are resolved recursively, supporting primitives, strings, enums, UUIDs,
+     * {@link List}, {@link Set}, {@link Map}, {@link Optional}, and nested records.
+     * <p>
+     * Individual components can override their key via {@link SerializedName}.
+     *
+     * @param recordClass the record class
+     * @param <R>         the record type
+     * @return a record codec
+     * @throws IllegalArgumentException if {@code recordClass} is not a record or has unsupported component types
+     */
+    static <R extends Record> Codec<R> recordOf(@NotNull Class<R> recordClass) {
+        return RecordCodecs.recordOf(recordClass, FieldNaming.IDENTITY);
+    }
+
+    /**
+     * Creates a reflective codec for a Java {@code record} type using the given {@link FieldNaming} strategy.
+     * <p>
+     * The naming strategy propagates to nested records. Components annotated with
+     * {@link SerializedName} always use their declared name.
+     *
+     * @param recordClass the record class
+     * @param fieldNaming strategy to translate component names to config keys
+     * @param <R>         the record type
+     * @return a record codec
+     * @throws IllegalArgumentException if {@code recordClass} is not a record or has unsupported component types
+     */
+    static <R extends Record> Codec<R> recordOf(@NotNull Class<R> recordClass, @NotNull FieldNaming fieldNaming) {
+        return RecordCodecs.recordOf(recordClass, fieldNaming);
+    }
+
+    /**
      * Returns the built-in codec for the specified class (primitives, wrappers, {@link String},
-     * {@link UUID}, and {@link Enum} types).
+     * {@link UUID}, {@link Enum}, and non-collection Java {@code record} types).
      *
      * @param clazz the target class
      * @param <T>   the target type
@@ -272,6 +338,7 @@ public interface Codecs {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     static <T> Codec<T> of(@NotNull Class<T> clazz) {
+        // Handle primitive types and their wrappers
         if (clazz == String.class) return (Codec<T>) STRING;
         if (clazz == Boolean.class || clazz == boolean.class) return (Codec<T>) BOOLEAN;
         if (clazz == Byte.class || clazz == byte.class) return (Codec<T>) BYTE;
@@ -283,10 +350,14 @@ public interface Codecs {
         if (clazz == Character.class || clazz == char.class) return (Codec<T>) CHARACTER;
         if (clazz == UUID.class) return (Codec<T>) UUID;
         if (clazz == Object.class) return (Codec<T>) RAW;
+
+        // Handle enums
         if (clazz.isEnum()) return (Codec<T>) enumOf((Class<? extends Enum>) clazz);
         if (Enum.class.isAssignableFrom(clazz) && clazz.getSuperclass() != null && clazz.getSuperclass().isEnum()) {
             return (Codec<T>) enumOf((Class<? extends Enum>) clazz.getSuperclass());
         }
+
+        // Handle collections
         if (List.class.isAssignableFrom(clazz)) {
             throw new IllegalArgumentException("Cannot infer element type for List. Use Codecs.listOf(...) instead.");
         }
@@ -295,6 +366,17 @@ public interface Codecs {
         }
         if (Map.class.isAssignableFrom(clazz)) {
             throw new IllegalArgumentException("Cannot infer key/value types for Map. Use Codecs.mapOf(...) instead.");
+        }
+        if (Collection.class.isAssignableFrom(clazz)) {
+            throw new IllegalArgumentException("Cannot infer element type for Collection. Use Codecs.listOf(...) or Codecs.setOf(...) instead.");
+        }
+        if (clazz == Optional.class) {
+            throw new IllegalArgumentException("Cannot infer value type for Optional.");
+        }
+
+        // Handle records
+        if (clazz.isRecord()) {
+            return (Codec<T>) recordOf((Class<? extends Record>) clazz);
         }
         throw new IllegalArgumentException("No built-in codec for type: " + clazz.getName());
     }
@@ -374,7 +456,9 @@ public interface Codecs {
         }
         try {
             var d = Double.parseDouble(s);
-            return Double.isFinite(d) ? d : null;
+            return Double.isFinite(d)
+                ? d
+                : null;
         } catch (NumberFormatException ignored) {
             return null;
         }

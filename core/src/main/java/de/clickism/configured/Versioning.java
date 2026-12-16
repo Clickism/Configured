@@ -94,6 +94,62 @@ public abstract sealed class Versioning permits Versioning.None, Versioning.Manu
     }
 
     /**
+     * Decodes {@value #VERSION_KEY} from a raw data map, or returns null if missing or non-numeric.
+     */
+    static @Nullable Integer extractVersion(Map<String, Object> raw) {
+        var value = raw.get(VERSION_KEY);
+        if (value == null) return null;
+        try {
+            return Codecs.INT.decode(value);
+        } catch (CodecException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Extracts {@value #SOURCE_HASH_KEY} from a raw data map, or returns null if absent.
+     */
+    static @Nullable String extractSourceHash(Map<String, Object> raw) {
+        var value = raw.get(SOURCE_HASH_KEY);
+        return value instanceof String s
+            ? s
+            : null;
+    }
+
+    /**
+     * Computes a 16-character lowercase hex prefix of the SHA-256 digest of {@code bytes}.
+     */
+    static String sha256Short(byte[] bytes) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            var sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                sb.append(String.format("%02x", digest[i]));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    /**
+     * Preserves existing on-disk version or source-hash metadata unless {@link SavePolicy#IGNORE_UNREGISTERED} is active.
+     */
+    private static void preserveExistingMetadata(
+        Map<String, WriteNode> entries,
+        @Nullable Integer savedVersion,
+        @Nullable String savedSourceHash,
+        Set<SavePolicy> policies
+    ) {
+        if (policies.contains(SavePolicy.IGNORE_UNREGISTERED)) return;
+        if (savedVersion != null) {
+            entries.put(VERSION_KEY, WriteNode.Value.of(savedVersion));
+        } else if (savedSourceHash != null) {
+            entries.put(SOURCE_HASH_KEY, WriteNode.Value.of(savedSourceHash));
+        }
+    }
+
+    /**
      * Returns the configured manual version number if this strategy is {@link #manual(int)},
      * or empty otherwise.
      *
@@ -123,43 +179,6 @@ public abstract sealed class Versioning permits Versioning.None, Versioning.Manu
      * Resolves a concrete {@link ResourcePlan} for a bundled classpath resource's bytes and parsed contents.
      */
     abstract ResourcePlan resolveForResource(byte[] resourceBytes, Map<String, Object> resourceMap);
-
-    /**
-     * Decodes {@value #VERSION_KEY} from a raw data map, or returns null if missing or non-numeric.
-     */
-    static @Nullable Integer extractVersion(Map<String, Object> raw) {
-        var value = raw.get(VERSION_KEY);
-        if (value == null) return null;
-        try {
-            return Codecs.INT.decode(value);
-        } catch (CodecException e) {
-            return null;
-        }
-    }
-
-    /**
-     * Extracts {@value #SOURCE_HASH_KEY} from a raw data map, or returns null if absent.
-     */
-    static @Nullable String extractSourceHash(Map<String, Object> raw) {
-        var value = raw.get(SOURCE_HASH_KEY);
-        return value instanceof String s ? s : null;
-    }
-
-    /**
-     * Computes a 16-character lowercase hex prefix of the SHA-256 digest of {@code bytes}.
-     */
-    static String sha256Short(byte[] bytes) {
-        try {
-            var digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-            var sb = new StringBuilder(16);
-            for (int i = 0; i < 8; i++) {
-                sb.append(String.format("%02x", digest[i]));
-            }
-            return sb.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
-    }
 
     /**
      * Resolved version/hash plan for a specific bundled classpath resource.
@@ -216,23 +235,6 @@ public abstract sealed class Versioning permits Versioning.None, Versioning.Manu
             if (metadataKey != null && metadataValue != null) {
                 map.put(metadataKey, metadataValue);
             }
-        }
-    }
-
-    /**
-     * Preserves existing on-disk version or source-hash metadata unless {@link SavePolicy#IGNORE_UNREGISTERED} is active.
-     */
-    private static void preserveExistingMetadata(
-        Map<String, WriteNode> entries,
-        @Nullable Integer savedVersion,
-        @Nullable String savedSourceHash,
-        Set<SavePolicy> policies
-    ) {
-        if (policies.contains(SavePolicy.IGNORE_UNREGISTERED)) return;
-        if (savedVersion != null) {
-            entries.put(VERSION_KEY, WriteNode.Value.of(savedVersion));
-        } else if (savedSourceHash != null) {
-            entries.put(SOURCE_HASH_KEY, WriteNode.Value.of(savedSourceHash));
         }
     }
 

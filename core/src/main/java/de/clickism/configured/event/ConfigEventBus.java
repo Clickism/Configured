@@ -19,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class ConfigEventBus {
 
     private final Map<ConfigOption<?>, Map<ConfigEventType, List<ConfigEventHandler<?>>>> handlers =
-            new ConcurrentHashMap<>();
+        new ConcurrentHashMap<>();
 
     /**
      * Registers an event handler for a specific config option and event type.
@@ -31,9 +31,9 @@ public class ConfigEventBus {
      */
     public <T> void registerHandler(ConfigOption<T> option, ConfigEventHandler<T> handler, ConfigEventType type) {
         handlers
-                .computeIfAbsent(option, k -> new ConcurrentHashMap<>())
-                .computeIfAbsent(type, k -> new CopyOnWriteArrayList<>())
-                .add(handler);
+            .computeIfAbsent(option, k -> new ConcurrentHashMap<>())
+            .computeIfAbsent(type, k -> new CopyOnWriteArrayList<>())
+            .add(handler);
     }
 
     /**

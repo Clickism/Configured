@@ -24,11 +24,6 @@ final class ResourceDeployer {
     private ResourceDeployer() {}
 
     /**
-     * Descriptor for a bundled classpath resource and its update policy.
-     */
-    record ResourceSource(Class<?> clazz, String resourcePath, DeployPolicy policy) {}
-
-    /**
      * Loads a config backed by a bundled classpath resource.
      * Deploys the resource if missing on disk, or updates it according to {@link DeployPolicy}
      * and the config's {@link Versioning} strategy when the resource has changed.
@@ -180,4 +175,9 @@ final class ResourceDeployer {
         }
         return merged;
     }
+
+    /**
+     * Descriptor for a bundled classpath resource and its update policy.
+     */
+    record ResourceSource(Class<?> clazz, String resourcePath, DeployPolicy policy) {}
 }

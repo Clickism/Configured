@@ -47,7 +47,9 @@ public final class ConfigPath {
      */
     public ConfigPath child(@NotNull String childKey) {
         Objects.requireNonNull(childKey, "childKey must not be null");
-        var nextFull = fullKey != null ? fullKey + "." + childKey : childKey;
+        var nextFull = fullKey != null
+            ? fullKey + "." + childKey
+            : childKey;
         return new ConfigPath(childKey, nextFull);
     }
 
@@ -90,6 +92,8 @@ public final class ConfigPath {
 
     @Override
     public String toString() {
-        return fullKey != null ? fullKey : "<root>";
+        return fullKey != null
+            ? fullKey
+            : "<root>";
     }
 }
