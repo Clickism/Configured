@@ -1,0 +1,10 @@
+# English localization file
+_version: 2
+greeting: "Hello {^user}!"
+user_not_found: "User {username} could not be found."
+menu:
+  title: "Main Menu"
+  subtitle: "Welcome back, {^user}"
+welcome_banner:
+  - "=== Welcome {^user} ==="
+  - "You have {count} messages."

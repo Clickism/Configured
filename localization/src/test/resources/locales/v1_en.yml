@@ -1,0 +1,5 @@
+# Unversioned v1 resource
+greeting: "Hello {user}"
+menu:
+  title: "Menu v1"
+  footer: "Footer v1"

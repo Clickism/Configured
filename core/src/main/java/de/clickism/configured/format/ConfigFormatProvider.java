@@ -9,6 +9,8 @@ package de.clickism.configured.format;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Locale;
+import java.util.Objects;
 import java.util.ServiceLoader;
 
 /**
@@ -17,7 +19,7 @@ import java.util.ServiceLoader;
  */
 public abstract class ConfigFormatProvider {
     private static final StackWalker STACK_WALKER =
-            StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+        StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
     /**
      * Gets the configuration format for a given file path.
@@ -28,13 +30,15 @@ public abstract class ConfigFormatProvider {
      * @throws IllegalArgumentException if the path does not have an extension
      *                                  or if no format is found for the extension
      */
-    public static @NotNull ConfigFormat getFormat(String path, Class<?> caller) throws IllegalArgumentException {
-        String extension = path.contains(".") ? path.substring(path.lastIndexOf('.') + 1) : null;
+    public static @NotNull ConfigFormat getFormat(@NotNull String path, @NotNull Class<?> caller) throws IllegalArgumentException {
+        Objects.requireNonNull(path, "path must not be null");
+        Objects.requireNonNull(caller, "caller must not be null");
+        var extension = extractExtension(path);
         if (extension == null) {
             throw new IllegalArgumentException("Path must have an extension: " + path);
         }
-        for (ConfigFormatProvider formatExtension : getFormatProviders(caller)) {
-            ConfigFormat format = formatExtension.getFormatFor(extension);
+        for (var formatExtension : getFormatProviders(caller)) {
+            var format = formatExtension.getFormatFor(extension);
             if (format != null) {
                 return format;
             }
@@ -42,8 +46,24 @@ public abstract class ConfigFormatProvider {
         throw new IllegalArgumentException("No format found for extension: " + extension);
     }
 
+    /**
+     * Extracts the lowercase file extension from a path, or null if none is present.
+     *
+     * @param path the file path
+     * @return the lowercase extension without the leading dot, or null
+     */
+    public static @Nullable String extractExtension(@Nullable String path) {
+        if (path == null || path.isEmpty()) return null;
+        var lastSeparator = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        var lastDot = path.lastIndexOf('.');
+        if (lastDot <= lastSeparator || lastDot == path.length() - 1) {
+            return null;
+        }
+        return path.substring(lastDot + 1).toLowerCase(Locale.ROOT);
+    }
+
     private static Iterable<ConfigFormatProvider> getFormatProviders(Class<?> caller) {
-        ClassLoader classLoader = caller.getClassLoader();
+        var classLoader = caller.getClassLoader();
         return ServiceLoader.load(ConfigFormatProvider.class, classLoader);
     }
 
@@ -52,12 +72,12 @@ public abstract class ConfigFormatProvider {
      *
      * @return the class of the caller
      */
-    public static Class<?> getCallerClass() {
+    public static @NotNull Class<?> getCallerClass() {
         return STACK_WALKER.walk(frames ->
-                frames.skip(2)
-                        .findFirst()
-                        .map(StackWalker.StackFrame::getDeclaringClass)
-                        .orElseThrow(() -> new IllegalStateException("Caller class not found"))
+            frames.skip(2)
+                .findFirst()
+                .map(StackWalker.StackFrame::getDeclaringClass)
+                .orElseThrow(() -> new IllegalStateException("Caller class not found"))
         );
     }
 
@@ -67,5 +87,5 @@ public abstract class ConfigFormatProvider {
      * @param extension the file extension to look up
      * @return the ConfigFormat for the given extension, or null if not found
      */
-    public abstract @Nullable ConfigFormat getFormatFor(String extension);
+    public abstract @Nullable ConfigFormat getFormatFor(@Nullable String extension);
 }

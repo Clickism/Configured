@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "configured-fabric-command-adapter",
+  "version": "${version}",
+  "name": "Configured Fabric Command Adapter",
+  "description": "Fabric command adapter for the Configured configuration library.",
+  "authors": [
+    "Clickism"
+  ],
+  "contact": {
+    "homepage": "https://clickism.de/",
+    "sources": "https://github.com/Clickism/Configured"
+  },
+  "license": "GPL-3.0-only",
+  "environment": "*",
+  "depends": {
+    "fabricloader": ">=${fabricVersion}",
+    "minecraft": "${targetVersion}",
+    "java": ">=${javaVersion}"
+  }
+}

@@ -1,65 +1,80 @@
 /*
- * Copyright 2025 Clickism
+ * Copyright 2026 Clickism
  * Released under the GNU General Public License 3.0.
  * See LICENSE.md for details.
  */
 
 package de.clickism.configured.localization;
 
-import java.lang.reflect.Field;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 
 /**
- * Class used to access parameters defined with the {@link Parameters} annotation.
+ * Thread-safe cache of parameter names declared via {@link Parameters} on enum {@link LocalizationKey}s.
  */
-public class ParameterRegistry {
-    private static final Set<String> REGISTERED_CLASSES = new HashSet<>();
-    private static final Map<LocalizationKey, String[]> PARAMETERS = new HashMap<>();
+public final class ParameterRegistry {
+    private static final String[] EMPTY = new String[0];
+    private static final ClassValue<Map<LocalizationKey, String[]>> CACHE = new ClassValue<>() {
+        @Override
+        protected Map<LocalizationKey, String[]> computeValue(@NotNull Class<?> type) {
+            return scanEnumClass(type);
+        }
+    };
 
     private ParameterRegistry() {}
 
     /**
-     * Gets the parameters associated with a given localization key.
+     * Returns the parameter names declared via {@link Parameters} for the given key,
+     * or an empty array if the key is not an annotated enum constant.
      *
-     * <p>This method will register/cache all fields annotated with the
-     * {@link Parameters} annotation in the parent class of the given key.</p>
-     *
-     * @param key the localization key for which to retrieve parameters
-     * @return an array of parameters associated with the key
+     * @param key the localization key
+     * @return a copy of the key's parameter names, or an empty array
      */
-    public static String[] getParameters(LocalizationKey key) {
-        registerParametersForParentClass(key);
-        return PARAMETERS.getOrDefault(key, new String[0]);
+    public static @NotNull String[] getParameters(@Nullable LocalizationKey key) {
+        if (!(key instanceof Enum<?> enumKey)) {
+            return EMPTY;
+        }
+        var paramsByKey = CACHE.get(enumKey.getDeclaringClass());
+        var params = paramsByKey.get(key);
+        return params == null || params.length == 0 ? EMPTY : params.clone();
     }
 
-    private static void registerParametersForParentClass(LocalizationKey key) {
-        if (key == null) return;
-        Class<?> clazz = key.getClass();
-        if (!clazz.isEnum()) {
-            return; // Only register parameters for enum classes
+    /**
+     * Scans all enum constants in {@code enumClass} for {@link Parameters} annotations
+     * without calling {@code setAccessible(true)}, avoiding module access errors on Java 17+.
+     */
+    private static Map<LocalizationKey, String[]> scanEnumClass(Class<?> enumClass) {
+        var constants = enumClass.getEnumConstants();
+        if (constants == null || constants.length == 0) {
+            return Map.of();
         }
-        String className = clazz.getName();
-        if (REGISTERED_CLASSES.contains(className)) return;
-        REGISTERED_CLASSES.add(className);
-        for (Field field : clazz.getDeclaredFields()) {
-            registerParametersForField(field);
+        var constantsByName = new HashMap<String, LocalizationKey>(constants.length);
+        for (var constant : constants) {
+            if (constant instanceof Enum<?> enumConstant && constant instanceof LocalizationKey key) {
+                constantsByName.put(enumConstant.name(), key);
+            }
         }
-    }
-
-    private static void registerParametersForField(Field field) {
-        field.setAccessible(true);
-        Object value;
-        try {
-            value = field.get(null);
-        } catch (Exception e) {
-            return;
+        if (constantsByName.isEmpty()) {
+            return Map.of();
         }
-        if (field.isAnnotationPresent(Parameters.class) && value instanceof LocalizationKey valueKey) {
-            Parameters params = field.getAnnotation(Parameters.class);
-            PARAMETERS.put(valueKey, params.value());
+        var result = new HashMap<LocalizationKey, String[]>();
+        for (var field : enumClass.getDeclaredFields()) {
+            if (!field.isEnumConstant()) {
+                continue;
+            }
+            var annotation = field.getAnnotation(Parameters.class);
+            if (annotation == null) {
+                continue;
+            }
+            var key = constantsByName.get(field.getName());
+            var names = annotation.value();
+            if (key != null && names.length > 0) {
+                result.put(key, names.clone());
+            }
         }
+        return Map.copyOf(result);
     }
 }

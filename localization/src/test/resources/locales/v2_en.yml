@@ -1,0 +1,7 @@
+# Unversioned v2 resource (modified greeting + added new top-level & nested keys)
+greeting: "Welcome {user}!"
+farewell: "Goodbye {user}!"
+menu:
+  title: "Menu v2"
+  footer: "Footer v2"
+  help: "Need help?"

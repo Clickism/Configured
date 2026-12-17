@@ -7,299 +7,331 @@
 package de.clickism.configured;
 
 import de.clickism.configured.comments.DefaultFormatter;
-import de.clickism.configured.comments.HeaderFooter;
 import de.clickism.configured.event.ConfigEventBus;
-import de.clickism.configured.event.ConfigEventType;
 import de.clickism.configured.format.ConfigFormat;
 import de.clickism.configured.format.ConfigFormatProvider;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
-// TODO: Maybe add a way to add warning to not change the version
-// TODO: Transformation system to update the config file format
-
 /**
- * Represents a configuration file.
+ * Represents a configuration file backed by a {@link ConfigFormat}.
+ * <p>
+ * Extends {@link ConfigSection} so root options, nested sections, and dynamic reads
+ * share the exact same API.
  */
-public class Config extends HeaderFooter<Config> {
+public class Config extends ConfigSection {
     /**
-     * The key used to store the config version.
+     * Key used to store the config version.
      */
-    public static final String VERSION_KEY = "_version";
+    public static final String VERSION_KEY = Versioning.VERSION_KEY;
+
+    /**
+     * Key used to track the hash of a deployed classpath resource when source-hash versioning is used.
+     */
+    public static final String SOURCE_HASH_KEY = Versioning.SOURCE_HASH_KEY;
 
     private final ConfigFormat format;
+    private final List<Class<?>> pendingSectionClasses = new ArrayList<>();
+    private final Set<SavePolicy> defaultSavePolicies = EnumSet.noneOf(SavePolicy.class);
 
-    private final Set<ConfigOption<?>> options = new LinkedHashSet<>();
-    private final ConfigData configData = new ConfigData(options);
-
-    private final ConfigEventBus eventBus = new ConfigEventBus();
-
-    private final ConfigOption<Integer> versionOption =
-            new ConfigOption<>(VERSION_KEY, 1, this);
     private @Nullable File file;
-    private @Nullable Integer version = null;
+    private @Nullable Versioning versioning;
+    private volatile @Nullable Integer savedVersion;
+    private volatile @Nullable String savedSourceHash;
 
-    private final ConfigOptionMeta.Standalone baseOptionsMeta = ConfigOptionMeta.standalone();
+    private KeyGenerator keyGenerator = KeyGenerator.identity();
+    private @Nullable ResourceDeployer.ResourceSource resourceSource;
 
     /**
      * Creates a new Config instance.
      *
-     * @param file   the file to read/write the config from/to
-     * @param format the format of the config file
+     * @param file   the file to read/write
+     * @param format the configuration format
      */
-    protected Config(@Nullable File file, ConfigFormat format) {
-        this.format = format;
+    protected Config(@Nullable File file, @NotNull ConfigFormat format) {
+        super(new ConfigEventBus());
         this.file = file;
+        this.format = Objects.requireNonNull(format, "format must not be null");
     }
 
     /**
-     * Creates a new Config instance with the specified file path.
-     * The format will be determined based on the file extension.
-     * <p>
-     * Available formats are:
-     * <ul>
-     *     <li><code>.yml</code> / <code>.yaml</code>: Standard YAML format</li>
-     *     <li><code>.json</code>: Standard JSON format</li>
-     *     <li><code>.jsonc</code>: JSON with comments</li>
-     * </ul>
-     * <p>
-     * <strong>WARNING:</strong> Make sure you have the correct format module (i.E: "configured-yaml")
-     * added to your project to use the desired format.
+     * Creates a new Config with the format inferred from the file extension.
      *
      * @param filePath the path to the config file
      * @return a new Config instance
-     * @throws IllegalArgumentException if no format is found for the file extension
+     * @throws IllegalArgumentException if no format is found for the extension
      */
-    public static Config of(@NotNull String filePath) {
-        ConfigFormat format = ConfigFormatProvider.getFormat(filePath,
-                ConfigFormatProvider.getCallerClass());
+    public static @NotNull Config of(@NotNull String filePath) {
+        Objects.requireNonNull(filePath, "filePath must not be null");
+        var format = ConfigFormatProvider.getFormat(filePath, ConfigFormatProvider.getCallerClass());
         return of(filePath, format);
     }
 
     /**
-     * Creates a new Config instance with the specified file path and format.
+     * Creates a new Config with the format inferred from the path's file extension.
+     *
+     * @param path the path to the config file
+     * @return a new Config instance
+     * @throws IllegalArgumentException if no format is found for the extension
+     */
+    public static @NotNull Config of(@NotNull Path path) {
+        Objects.requireNonNull(path, "path must not be null");
+        var format = ConfigFormatProvider.getFormat(path.toString(), ConfigFormatProvider.getCallerClass());
+        return of(path, format);
+    }
+
+    /**
+     * Creates a new Config with the specified file path and format.
      *
      * @param filePath the path to the config file
-     * @param format   the format of the config file
+     * @param format   the format to use
      * @return a new Config instance
      */
-    public static Config of(@NotNull String filePath, ConfigFormat format) {
+    public static @NotNull Config of(@NotNull String filePath, @NotNull ConfigFormat format) {
+        Objects.requireNonNull(filePath, "filePath must not be null");
         return new Config(new File(filePath), format);
     }
 
     /**
-     * Creates and registers a new option in the config with the given key and default value.
+     * Creates a new Config with the specified path and format.
      *
-     * @param key          the key of the option
-     * @param defaultValue the default value of the option
-     * @param <T>          the type of the option
-     * @return the created ConfigOption
+     * @param path   the path to the config file
+     * @param format the format to use
+     * @return a new Config instance
      */
-    public <T> ConfigOption<T> option(String key, T defaultValue) {
-        ConfigOption<T> option = new ConfigOption<>(key, defaultValue, this);
-        option.copyFrom(baseOptionsMeta);
-        register(option);
-        return option;
+    public static @NotNull Config of(@NotNull Path path, @NotNull ConfigFormat format) {
+        Objects.requireNonNull(path, "path must not be null");
+        return new Config(path.toFile(), format);
     }
 
     /**
-     * Gets the value of an option, or the default value if it doesn't have a valid value.
+     * Creates a new Config with the specified file and format.
      *
-     * @param option the option to get
-     * @param <T>    the type of the option
-     * @return the value of the option, or the default value if it is not set
+     * @param file   the config file
+     * @param format the format to use
+     * @return a new Config instance
      */
-    public <T> T get(ConfigOption<T> option) {
-        return configData.getOrDefault(option);
+    public static @NotNull Config of(@NotNull File file, @NotNull ConfigFormat format) {
+        Objects.requireNonNull(file, "file must not be null");
+        return new Config(file, format);
     }
 
     /**
-     * Gets the value of an option, or null if it doesn't have a valid value.
+     * Gets the current value of an option.
      *
-     * @param option the option to get
-     * @param <T>    the type of the option
-     * @return the value of the option, or null if it is not set or has an invalid type
+     * @param option the option
+     * @param <T>    the value type
+     * @return the current value
      */
-    public <T> @Nullable T getOrNull(ConfigOption<T> option) {
-        return configData.getOrNull(option);
+    public <T> @NotNull T get(@NotNull ConfigOption<T> option) {
+        return Objects.requireNonNull(option, "option must not be null").get();
     }
 
     /**
-     * Gets the value of an option by its key, or null if it doesn't have a valid value.
-     * <p>
-     * Prefer using {@link #get(ConfigOption)} to ensure type safety.
+     * Gets the explicitly set/loaded value of an option, or null if using the default.
      *
-     * @param key  the key of the option
-     * @param type the type of the option
-     * @param <T>  the type of the option
-     * @return the value of the option, or null if it is not set or has an invalid type
+     * @param option the option
+     * @param <T>    the value type
+     * @return the current value, or null
      */
-    public <T> @Nullable T getValue(String key, Class<T> type) {
-        return configData.getValue(key, type);
+    public <T> @Nullable T getOrNull(@NotNull ConfigOption<T> option) {
+        return Objects.requireNonNull(option, "option must not be null").getOrNull();
     }
 
     /**
      * Sets the value of an option.
      *
-     * @param option the option to set
-     * @param value  the value to set, or null to use the default value
-     * @param <T>    the type of the option
+     * @param option the option
+     * @param value  the value to set, or null to revert to default
+     * @param <T>    the value type
      * @return this Config instance
      */
-    public <T> Config set(ConfigOption<T> option, @Nullable T value) {
-        configData.set(option, value);
-        eventBus.trigger(option, value, ConfigEventType.CHANGE);
+    public <T> Config set(@NotNull ConfigOption<T> option, @Nullable T value) {
+        Objects.requireNonNull(option, "option must not be null").set(value);
         return this;
     }
 
     /**
-     * Resets the value of an option to its default value.
+     * Resets an option to its default value.
      *
      * @param option the option to reset
-     */
-    public void reset(ConfigOption<?> option) {
-        configData.set(option, null);
-        eventBus.trigger(option, option.defaultValue(), ConfigEventType.RESET);
-    }
-
-    /**
-     * Registers a new option in the config.
-     *
-     * @param option the option to register
-     * @param <T>    the type of the option
-     */
-    public <T> void register(ConfigOption<T> option) {
-        if (options.contains(option)) {
-            throw new IllegalArgumentException("Option with key \"" + option.primaryKey() + "\" already exists");
-        }
-        options.add(option);
-        configData.set(option, option.defaultValue());
-    }
-
-    /**
-     * Registers multiple options in the config.
-     *
-     * @param options the options to register
      * @return this Config instance
      */
-    public Config registerAll(Collection<ConfigOption<?>> options) {
-        for (ConfigOption<?> option : options) {
-            register(option);
+    public Config reset(@NotNull ConfigOption<?> option) {
+        Objects.requireNonNull(option, "option must not be null").reset();
+        return this;
+    }
+
+    /**
+     * Registers section holder classes (such as nested interfaces) to be initialized
+     * before loading, saving, or listing registered options.
+     *
+     * @param sectionClasses the classes containing section and option definitions
+     * @return this Config instance
+     */
+    public Config sections(@NotNull Class<?>... sectionClasses) {
+        for (var cls : sectionClasses) {
+            pendingSectionClasses.add(Objects.requireNonNull(cls, "sectionClass must not be null"));
         }
         return this;
     }
 
     /**
-     * Loads the config from the file.
-     * <p>
-     * By default, it will create the file if it doesn't exist
-     * and update it if the version doesn't match.
+     * Eagerly runs static initializers for any pending section holder classes so their options
+     * and subsections are registered before load/save. Loops in case an initialized class registers
+     * additional nested classes.
+     */
+    private void initSections() {
+        while (!pendingSectionClasses.isEmpty()) {
+            var batch = List.copyOf(pendingSectionClasses);
+            pendingSectionClasses.clear();
+            for (var cls : batch) {
+                try {
+                    Class.forName(cls.getName(), true, cls.getClassLoader());
+                } catch (ClassNotFoundException e) {
+                    Configured.LOGGER.log(Level.SEVERE, "Failed to initialize section class: " + cls.getName(), e);
+                }
+            }
+        }
+    }
+
+    @Override
+    public Set<ConfigOption<?>> registeredOptions() {
+        initSections();
+        return super.registeredOptions();
+    }
+
+    /**
+     * Configures this config to deploy from a bundled classpath resource using
+     * {@link DeployPolicy#MERGE_ON_UPDATE}.
      *
-     * @param policies the load policies to apply
+     * @param clazz        class whose classloader provides the resource
+     * @param resourcePath classpath path to the resource (e.g. {@code "/textures.json"})
+     * @return this Config instance
+     */
+    public Config deployFrom(@NotNull Class<?> clazz, @NotNull String resourcePath) {
+        return deployFrom(clazz, resourcePath, DeployPolicy.MERGE_ON_UPDATE);
+    }
+
+    /**
+     * Configures this config to deploy from a bundled classpath resource using the given policy.
+     *
+     * @param clazz        class whose classloader provides the resource
+     * @param resourcePath classpath path to the resource (e.g. {@code "/textures.json"})
+     * @param policy       deployment and update policy
+     * @return this Config instance
+     */
+    public Config deployFrom(@NotNull Class<?> clazz, @NotNull String resourcePath, @NotNull DeployPolicy policy) {
+        this.resourceSource = new ResourceDeployer.ResourceSource(
+            Objects.requireNonNull(clazz, "clazz must not be null"),
+            Objects.requireNonNull(resourcePath, "resourcePath must not be null"),
+            Objects.requireNonNull(policy, "policy must not be null")
+        );
+        return this;
+    }
+
+    /**
+     * Loads the config from disk (deploying or updating from the configured resource if applicable).
+     *
+     * @param policies load policies to apply
      * @return this Config instance
      */
     public Config load(LoadPolicy... policies) {
-        Set<LoadPolicy> policySet = new HashSet<>(Arrays.asList(policies));
-        loadInternal(policySet);
+        initSections();
+        var policySet = policies.length == 0
+            ? EnumSet.noneOf(LoadPolicy.class)
+            : EnumSet.copyOf(Arrays.asList(policies));
+        ConfigIO.load(this, policySet);
         return this;
     }
 
-    private void loadInternal(Set<LoadPolicy> policies) {
-        if (file == null) {
-            Configured.LOGGER.severe("No file specified for config!");
-            return;
-        }
-        try {
-            if (!file.exists()) {
-                // Set the version to the current version
-                if (!policies.contains(LoadPolicy.IGNORE_MISSING_FILE)) {
-                    save();
-                }
-                // Still need to call listeners
-                options.forEach(option -> eventBus.trigger(option, option.get(), ConfigEventType.LOAD, ConfigEventType.CHANGE));
-                // Not necessary to load
-                return;
-            }
-            // Read and cast data
-            Map<String, Object> rawData = format.read(file);
-            configData.loadFromMap(rawData);
-            // Check version
-            if (isVersionMismatch() && !policies.contains(LoadPolicy.IGNORE_VERSION_MISMATCH)) {
-                Configured.LOGGER.info("Config file \"" + file.getPath() + "\" has a different version. Saving current version.");
-                save();
-            }
-            // Call listeners
-            options.forEach(option -> eventBus.trigger(option, option.get(), ConfigEventType.LOAD, ConfigEventType.CHANGE));
-        } catch (Exception e) {
-            Configured.LOGGER.log(Level.SEVERE, "Failed to load config file: " + file.getAbsolutePath(), e);
-        }
-    }
-
     /**
-     * Saves the config to the file.
+     * Saves the config to disk.
      *
-     * @param policies the save policies to apply
+     * @param policies save policies to apply (combined with any default policies from {@link #savePolicies(SavePolicy...)})
      * @return this Config instance
      */
     public Config save(SavePolicy... policies) {
-        Set<SavePolicy> policySet = new HashSet<>(Arrays.asList(policies));
-        saveInternal(policySet);
+        initSections();
+        var policySet = EnumSet.copyOf(defaultSavePolicies);
+        policySet.addAll(Arrays.asList(policies));
+        ConfigIO.save(this, policySet);
         return this;
     }
 
-    @SuppressWarnings("ResultOfMethodCallIgnored")
-    private void saveInternal(Set<SavePolicy> policies) {
-        if (file == null) {
-            Configured.LOGGER.severe("No file specified for config!");
-            return;
-        }
-        // Set the version to the current version
-        version().ifPresent(version -> {
-            if (options.contains(versionOption)) {
-                set(versionOption, version);
-            }
-        });
-        var dataToSave = configData.getDataToSave(policies);
-        // Save the data to the file
-        try {
-            File parentFile = file.getParentFile();
-            if (parentFile != null && !parentFile.exists()) {
-                parentFile.mkdirs();
-            }
-            if (!file.exists()) {
-                Configured.LOGGER.info("Config file '" + file.getPath() + "' doesn't exist, creating it");
-                file.createNewFile();
-            }
-            format.write(this, dataToSave);
-            // Trigger save events
-            dataToSave.forEach(entry -> {
-                var option = (ConfigOption<?>) entry.getKey();
-                var value = entry.getValue();
-                eventBus.trigger(option, value, ConfigEventType.SAVE);
-            });
-        } catch (Exception e) {
-            Configured.LOGGER.log(Level.SEVERE, "Failed to save config file: " + file.getAbsolutePath(), e);
-        }
+    /**
+     * Sets the versioning strategy for this config (e.g. {@link Versioning#manual(int)},
+     * {@link Versioning#sourceHash()}, {@link Versioning#auto()}, or {@link Versioning#none()}).
+     *
+     * @param versioning the versioning strategy
+     * @return this Config instance
+     */
+    public Config versioning(@NotNull Versioning versioning) {
+        this.versioning = Objects.requireNonNull(versioning, "versioning must not be null");
+        return this;
     }
 
     /**
-     * Gets an unmodifiable set of all registered options in this config.
+     * Gets the active {@link Versioning} strategy for this config.
+     * Defaults to {@link Versioning#auto()} when {@link #deployFrom} is configured,
+     * or {@link Versioning#none()} otherwise.
      *
-     * @return an unmodifiable set of all registered options
+     * @return the effective versioning strategy
      */
-    public Set<ConfigOption<?>> registeredOptions() {
-        return Collections.unmodifiableSet(options);
+    public @NotNull Versioning versioning() {
+        if (versioning != null) return versioning;
+        return resourceSource != null
+            ? Versioning.auto()
+            : Versioning.none();
+    }
+
+    /**
+     * Shorthand for {@code versioning(Versioning.manual(version))}.
+     *
+     * @param version the expected version number
+     * @return this Config instance
+     */
+    public Config version(int version) {
+        return versioning(Versioning.manual(version));
+    }
+
+    /**
+     * Gets the configured manual version of this config, if {@link Versioning#manual(int)} is active.
+     *
+     * @return the configured version
+     */
+    public Optional<Integer> version() {
+        return versioning().manualVersion();
+    }
+
+    /**
+     * Gets the integer version loaded from or written to the config file on disk, if any.
+     *
+     * @return the saved version
+     */
+    public Optional<Integer> savedVersion() {
+        return Optional.ofNullable(savedVersion);
+    }
+
+    /**
+     * Gets the resource source hash loaded from or written to the config file on disk, if any.
+     *
+     * @return the saved source hash
+     */
+    public Optional<String> savedSourceHash() {
+        return Optional.ofNullable(savedSourceHash);
     }
 
     /**
      * Gets the file associated with this config.
      *
-     * @return the file associated with this config
+     * @return the file, or null
      */
     public @Nullable File file() {
         return file;
@@ -308,97 +340,75 @@ public class Config extends HeaderFooter<Config> {
     /**
      * Sets the file associated with this config.
      *
-     * @param file the file to set
+     * @param file the file
      * @return this Config instance
      */
-    public Config file(File file) {
+    public Config file(@Nullable File file) {
         this.file = file;
         return this;
     }
 
     /**
-     * Checks if the config file exists.
+     * Gets the file path associated with this config.
      *
-     * @return true if the config file exists, false otherwise
+     * @return the path, or null
+     */
+    public @Nullable Path path() {
+        return file != null
+            ? file.toPath()
+            : null;
+    }
+
+    /**
+     * Checks if the config file currently exists on disk.
+     *
+     * @return true if the file exists
      */
     public boolean exists() {
         return file != null && file.exists();
     }
 
     /**
-     * Sets the config version of the config file.
-     * Used for versioning the config file format.
+     * Gets the format used by this config.
      *
-     * <p>
-     * <strong>Warning:</strong> This will register a new option with the key
-     * <strong>"_version"</strong> if it doesn't exist or (possibly) overwrite it if it does.
-     * </p>
+     * @return the config format
+     */
+    public @NotNull ConfigFormat format() {
+        return format;
+    }
+
+    /**
+     * Sets default {@link SavePolicy} flags that apply to every {@link #save(SavePolicy...)} call
+     * (including automatic saves during {@link #load(LoadPolicy...)}).
      *
-     * @param version the version to set
+     * @param policies default save policies
      * @return this Config instance
      */
-    public Config version(int version) {
-        this.version = version;
-        if (!options.contains(versionOption)) {
-            register(versionOption);
-        }
+    public Config savePolicies(SavePolicy... policies) {
+        defaultSavePolicies.clear();
+        defaultSavePolicies.addAll(Arrays.asList(policies));
         return this;
     }
 
     /**
-     * Gets the registered version of the config file.+
-     * <p>
-     * This will return the version that was set using {@link #version(int)}.
+     * Sets the {@link KeyGenerator} used when resolving option keys on load.
      *
-     * @return an optional containing the version if it is set, or an empty optional if not
-     */
-    public Optional<Integer> version() {
-        return Optional.ofNullable(version);
-    }
-
-    /**
-     * Gets the current/saved version of the config file.
-     * <p>
-     * This will return the version that is currently saved in the config file.
-     * If the config file does not have a version set, it will return an empty optional.
-     *
-     * @return an optional containing the current version if it is set, or an empty optional if not
-     */
-    public Optional<Integer> savedVersion() {
-        return Optional.ofNullable(getOrNull(versionOption));
-    }
-
-    /**
-     * Check if the loaded config file has an older version than the current version.
-     *
-     * @return true if the loaded config file has an older version, false otherwise
-     */
-    private boolean isVersionMismatch() {
-        return version()
-                .flatMap(version -> savedVersion()
-                        .map(savedVersion -> !savedVersion.equals(version)))
-                .orElse(false);
-    }
-
-    /**
-     * Sets the key generator for this config.
-     *
-     * @param keyGenerator the key generator to set
+     * @param keyGenerator the key generator
      * @return this Config instance
      */
-    public Config keyGenerator(KeyGenerator keyGenerator) {
-        this.configData.setKeyGenerator(keyGenerator);
+    public Config keyGenerator(@NotNull KeyGenerator keyGenerator) {
+        this.keyGenerator = Objects.requireNonNull(keyGenerator, "keyGenerator must not be null");
         return this;
     }
 
     /**
-     * Configures the format of the config file.
+     * Configures the underlying {@link ConfigFormat}.
      *
-     * @param configurator the configurator to use
+     * @param configurator callback to configure the format
      * @return this Config instance
      */
-    public Config configureFormat(Consumer<ConfigFormat> configurator) {
-        configurator.accept(format);
+    public Config configureFormat(@NotNull Consumer<ConfigFormat> configurator) {
+        Objects.requireNonNull(configurator, "configurator must not be null").accept(format);
         return this;
     }
 
@@ -408,42 +418,85 @@ public class Config extends HeaderFooter<Config> {
      * @return the event bus
      */
     public ConfigEventBus eventBus() {
-        return eventBus;
+        return sectionEventBus();
     }
 
-    /**
-     * Configures the base meta options for all config options created from this config.
-     *
-     * @param configurator the configurator to use
-     * @return this Config instance
-     */
-    public Config optionsMeta(Consumer<ConfigOptionMeta.Standalone> configurator) {
-        configurator.accept(baseOptionsMeta);
+    @Override
+    public Config header(@Nullable String header) {
+        super.header(header);
         return this;
     }
 
-    /**
-     * Appends default values to the config file when saving.
-     * <p>
-     * See {@link ConfigOptionMeta#appendDefault()} and {@link Config#optionsMeta(Consumer)} for details.
-     *
-     * @return this Config instance
-     */
+    @Override
+    public Config footer(@Nullable String footer) {
+        super.footer(footer);
+        return this;
+    }
+
+    @Override
+    public Config description(@Nullable String description) {
+        super.description(description);
+        return this;
+    }
+
+    @Override
     public Config appendDefaults() {
-        baseOptionsMeta.appendDefault();
+        super.appendDefaults();
+        return this;
+    }
+
+    @Override
+    public Config appendDefaults(@Nullable DefaultFormatter formatter) {
+        super.appendDefaults(formatter);
         return this;
     }
 
     /**
-     * Appends default values to the config file when saving.
-     * <p>
-     * See {@link ConfigOptionMeta#appendDefault(DefaultFormatter)} and {@link Config#optionsMeta(Consumer)} for details.
-     *
-     * @param formatter the default formatter to use
-     * @return this Config instance
+     * Returns the version number last read from or written to disk, or null if absent.
      */
-    public Config appendDefaults(DefaultFormatter formatter) {
-        baseOptionsMeta.appendDefault(formatter);
-        return this;
+    @Nullable Integer rawSavedVersion() {
+        return savedVersion;
+    }
+
+    /**
+     * Updates the cached on-disk version number.
+     */
+    void setSavedVersion(@Nullable Integer savedVersion) {
+        this.savedVersion = savedVersion;
+    }
+
+    /**
+     * Returns the {@link #SOURCE_HASH_KEY} value last read from or written to disk, or null if absent.
+     */
+    @Nullable String rawSavedSourceHash() {
+        return savedSourceHash;
+    }
+
+    /**
+     * Updates the cached on-disk resource hash.
+     */
+    void setSavedSourceHash(@Nullable String savedSourceHash) {
+        this.savedSourceHash = savedSourceHash;
+    }
+
+    /**
+     * Returns the default save policies configured via {@link #savePolicies(SavePolicy...)}.
+     */
+    Set<SavePolicy> defaultSavePolicies() {
+        return defaultSavePolicies;
+    }
+
+    /**
+     * Returns the active {@link KeyGenerator}.
+     */
+    KeyGenerator keyGenerator() {
+        return keyGenerator;
+    }
+
+    /**
+     * Returns the configured classpath resource source, or null if none is set.
+     */
+    @Nullable ResourceDeployer.ResourceSource resourceSource() {
+        return resourceSource;
     }
 }
