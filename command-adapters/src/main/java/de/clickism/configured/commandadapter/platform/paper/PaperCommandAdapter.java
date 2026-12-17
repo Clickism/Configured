@@ -16,6 +16,7 @@ import de.clickism.configured.commandadapter.platform.paper.argument.ConfigOptio
 import de.clickism.configured.commandadapter.platform.paper.argument.ValueArgumentType;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.command.CommandSender;
 import org.jetbrains.annotations.NotNull;
 
@@ -33,17 +34,17 @@ public class PaperCommandAdapter extends CommandAdapter<CommandSourceStack, Comm
 
         @Override
         public void sendGetSuccess(@NotNull CommandSender sender, @NotNull String optionKey, @NotNull Object value) {
-            success(sender, "<bold>" + optionKey + "</bold> has value: " + value);
+            success(sender, "<bold>" + escape(optionKey) + "</bold> has value: " + escape(value));
         }
 
         @Override
         public void sendSetSuccess(@NotNull CommandSender sender, @NotNull String optionKey, @NotNull Object value) {
-            success(sender, "<bold>" + optionKey + "</bold> set to: " + value);
+            success(sender, "<bold>" + escape(optionKey) + "</bold> set to: " + escape(value));
         }
 
         @Override
         public void sendPathSuccess(@NotNull CommandSender sender, @NotNull String path) {
-            success(sender, "Config file is located at: <bold>" + path + "</bold>");
+            success(sender, "Config file is located at: <bold>" + escape(path) + "</bold>");
         }
 
         @Override
@@ -84,6 +85,10 @@ public class PaperCommandAdapter extends CommandAdapter<CommandSourceStack, Comm
             @NotNull ConfigOption<T> option
         ) {
             return (T) ctx.getArgument(name, Object.class);
+        }
+
+        private String escape(Object value) {
+            return MiniMessage.miniMessage().escapeTags(String.valueOf(value));
         }
 
         private void success(CommandSender sender, String message) {

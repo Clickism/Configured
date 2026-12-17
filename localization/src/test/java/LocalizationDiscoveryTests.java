@@ -217,6 +217,25 @@ public class LocalizationDiscoveryTests {
         }
     }
 
+    @Test
+    public void testDiscoverFromJarPathWithPlusAndSpaces(@TempDir Path tempDir) throws Exception {
+        var dir = tempDir.resolve("mod+v1 folder [test]");
+        Files.createDirectories(dir);
+        var jarPath = dir.resolve("plugin+1.0.jar");
+        buildJar(jarPath, tempDir, false, Map.of(
+            "locales/en_US.yml", "greeting: Hello",
+            "locales/de_DE.yml", "greeting: Hallo"
+        ));
+
+        try (var loader = new URLClassLoader(new URL[]{jarPath.toUri().toURL()}, null)) {
+            var marker = loader.loadClass("example.mod.Marker");
+            var localization = Localization.of(lang -> tempDir.resolve("out/" + lang + ".yml").toString())
+                .resourceProvider(marker, lang -> "/locales/" + lang + ".yml");
+
+            assertEquals(Set.of("de_DE", "en_US"), localization.availableLanguages());
+        }
+    }
+
     private static void buildJar(
         Path jarPath,
         Path workDir,

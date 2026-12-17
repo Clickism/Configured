@@ -18,6 +18,7 @@ import de.clickism.configured.codec.CodecException;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -37,6 +38,7 @@ public final class ValueArgument {
      * @return true if supported
      */
     public static boolean hasSupportedType(@NotNull ConfigOption<?> option) {
+        Objects.requireNonNull(option, "option must not be null");
         Object defaultValue = option.defaultValue();
         return defaultValue instanceof Boolean
             || defaultValue instanceof Byte
@@ -64,6 +66,9 @@ public final class ValueArgument {
         @NotNull CommandContext<?> context,
         @NotNull SuggestionsBuilder builder
     ) {
+        Objects.requireNonNull(option, "option must not be null");
+        Objects.requireNonNull(context, "context must not be null");
+        Objects.requireNonNull(builder, "builder must not be null");
         Object defaultValue = option.defaultValue();
         if (defaultValue instanceof Boolean) {
             return BoolArgumentType.bool().listSuggestions(context, builder);
@@ -94,11 +99,16 @@ public final class ValueArgument {
         @NotNull String input,
         @NotNull ConfigOption<T> option
     ) throws CommandSyntaxException {
+        Objects.requireNonNull(input, "input must not be null");
+        Objects.requireNonNull(option, "option must not be null");
         Object raw = parseRaw(input, option.defaultValue());
         try {
             return option.decode(raw);
         } catch (CodecException e) {
-            throw new SimpleCommandExceptionType(new LiteralMessage(e.getMessage())).create();
+            var message = e.getMessage() != null && !e.getMessage().isBlank()
+                ? e.getMessage()
+                : "Invalid value '" + input + "'";
+            throw new SimpleCommandExceptionType(new LiteralMessage(message)).create();
         }
     }
 

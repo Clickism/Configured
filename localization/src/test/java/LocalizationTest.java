@@ -290,6 +290,17 @@ public class LocalizationTest {
     public void testInvalidParameterFormatFailsFast(@TempDir Path tempDir) {
         var loc = Localization.of(lang -> tempDir.resolve(lang + ".yml").toString());
         assertThrows(RuntimeException.class, () -> loc.parameterFormat("%d"));
+        assertThrows(IllegalArgumentException.class, () -> loc.parameterFormat("no_placeholder"));
+        assertThrows(NullPointerException.class, () -> LocalizationKey.of(null));
+        assertThrows(NullPointerException.class, () -> LocalizationKey.of("k", (String[]) null));
+    }
+
+    @Test
+    public void testCallerProvidedFormatIsNotMutated(@TempDir Path tempDir) {
+        var sharedFormat = de.clickism.configured.format.properties.PropertiesFormat.properties();
+        sharedFormat.separateConfigOptions(true);
+        Localization.of(lang -> tempDir.resolve(lang + ".properties").toString(), sharedFormat);
+        assertTrue(sharedFormat.separateConfigOptions(), "Caller-supplied ConfigFormat should not be mutated");
     }
 
     @Test

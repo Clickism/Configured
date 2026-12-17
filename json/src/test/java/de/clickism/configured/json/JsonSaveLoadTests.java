@@ -222,4 +222,24 @@ public class JsonSaveLoadTests {
         assertEquals(defaultServer, rPrimary.get());
         assertEquals(servers.get(), rServers.get());
     }
+
+    @Test
+    public void testHtmlCharsNotEscapedTrailingGarbageAndArrays(@TempDir Path tempDir) throws Exception {
+        var json = JsonFormat.json();
+        var entries = new java.util.LinkedHashMap<String, de.clickism.configured.format.WriteNode>();
+        entries.put("msg", de.clickism.configured.format.WriteNode.Value.of("<green>a & b = 'c'</green>"));
+        entries.put("arr", de.clickism.configured.format.WriteNode.Value.of(new String[]{"x", "y"}));
+        var output = json.writeToString(de.clickism.configured.format.WriteNode.Section.of(entries));
+        assertTrue(output.contains("<green>a & b = 'c'</green>"), output);
+        assertTrue(output.contains("[\n    \"x\",\n    \"y\"\n  ]"), output);
+
+        assertThrows(java.io.IOException.class, () -> json.read(new java.io.StringReader("{\"a\": 1} trailing")));
+        assertThrows(java.io.IOException.class, () -> json.read(new java.io.StringReader("null")));
+        assertThrows(java.io.IOException.class, () -> json.read(new java.io.StringReader("[1, 2, 3]")));
+
+        // JSONC still allows trailing comments after the root object
+        var jsonc = JsonFormat.jsonc();
+        var parsed = jsonc.read(new java.io.StringReader("{\"a\": 1}\n// trailing comment\n"));
+        assertEquals(1L, parsed.get("a"));
+    }
 }

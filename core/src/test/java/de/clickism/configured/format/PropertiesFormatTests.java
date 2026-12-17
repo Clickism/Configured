@@ -266,6 +266,10 @@ public class PropertiesFormatTests {
 
         assertThrows(IllegalArgumentException.class, () -> PropertiesFormat.properties().separator("->"));
         assertThrows(IllegalArgumentException.class, () -> PropertiesFormat.properties().separator(""));
+        assertThrows(IllegalArgumentException.class, () -> PropertiesFormat.properties().separator("\n=\n"));
+        assertThrows(IllegalArgumentException.class, () -> PropertiesFormat.properties().separator("\r:\r"));
+        assertThrows(IllegalArgumentException.class, () -> PropertiesFormat.properties().separator("\0="));
+        assertDoesNotThrow(() -> PropertiesFormat.properties().separator("\t=\t"));
     }
 
     @Test
@@ -277,6 +281,10 @@ public class PropertiesFormatTests {
         var entries = new LinkedHashMap<String, WriteNode>();
         entries.put("items", WriteNode.Value.of(List.of("a", "b")));
         assertThrows(IOException.class, () -> format.writeToString(WriteNode.Section.of(entries)));
+
+        var arrayEntries = new LinkedHashMap<String, WriteNode>();
+        arrayEntries.put("arr", WriteNode.Value.of(new String[]{"a", "b"}));
+        assertThrows(IOException.class, () -> format.writeToString(WriteNode.Section.of(arrayEntries)));
     }
 
     @Test

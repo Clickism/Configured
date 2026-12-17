@@ -52,11 +52,7 @@ final class RecordCodecs {
         if (!recordClass.isRecord()) {
             throw new IllegalArgumentException("Expected a record class, got: " + recordClass.getName());
         }
-        if (Collection.class.isAssignableFrom(recordClass) || Map.class.isAssignableFrom(recordClass)) {
-            throw new IllegalArgumentException(
-                "Collection and Map types are not supported by recordOf: " + recordClass.getName()
-            );
-        }
+        rejectCollectionOrMap(recordClass);
         // Check cache
         if (fieldNaming == FieldNaming.IDENTITY) {
             return (Codec<R>) IDENTITY_CACHE.get(recordClass);
@@ -71,11 +67,20 @@ final class RecordCodecs {
         return (Codec<R>) build(recordClass, fieldNaming, new HashMap<>());
     }
 
+    private static void rejectCollectionOrMap(Class<?> recordClass) {
+        if (Collection.class.isAssignableFrom(recordClass) || Map.class.isAssignableFrom(recordClass)) {
+            throw new IllegalArgumentException(
+                "Collection and Map types are not supported by recordOf: " + recordClass.getName()
+            );
+        }
+    }
+
     /**
      * Builds a codec for {@code recordClass}, registering a {@link LazyCodec} placeholder in
      * {@code inProgress} first so self-referential and mutually recursive records resolve safely.
      */
     private static Codec<?> build(Class<?> recordClass, FieldNaming naming, Map<Class<?>, Codec<?>> inProgress) {
+        rejectCollectionOrMap(recordClass);
         var existing = inProgress.get(recordClass);
         if (existing != null) {
             // Use existing codec if already built
@@ -261,7 +266,7 @@ final class RecordCodecs {
         try {
             return constructor.newInstance(args);
         } catch (InvocationTargetException e) {
-            var cause = e.getCause();
+            var cause = e.getCause() != null ? e.getCause() : e;
             throw new CodecException("Failed to construct " + recordClass.getSimpleName() + ": " + cause.getMessage(), cause);
         } catch (ReflectiveOperationException e) {
             throw new CodecException("Failed to construct " + recordClass.getSimpleName() + ": " + e.getMessage(), e);
@@ -283,7 +288,7 @@ final class RecordCodecs {
             try {
                 componentValue = binding.accessor().invoke(value);
             } catch (InvocationTargetException e) {
-                var cause = e.getCause();
+                var cause = e.getCause() != null ? e.getCause() : e;
                 throw new CodecException(
                     "Failed to read field '" + binding.primaryKey() + "' from " + recordClass.getSimpleName()
                     + ": " + cause.getMessage(),
@@ -379,7 +384,7 @@ final class RecordCodecs {
      * Lazy delegating placeholder used while building self-referential or mutually recursive record codecs.
      */
     private static final class LazyCodec<T> implements Codec<T> {
-        private @Nullable Codec<T> delegate;
+        private volatile @Nullable Codec<T> delegate;
 
         void setDelegate(@Nullable Codec<T> delegate) {
             this.delegate = delegate;

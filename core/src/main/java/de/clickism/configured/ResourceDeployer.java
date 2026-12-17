@@ -151,17 +151,26 @@ final class ResourceDeployer {
 
     /**
      * Recursively adds missing (or null) keys from {@code defaults} into {@code existing} without
-     * overwriting user-edited values. Nested maps are merged key-by-key.
+     * overwriting user-edited values. Nested maps are merged key-by-key. Root-level metadata keys
+     * are skipped; nested keys with the same names are preserved.
      */
-    @SuppressWarnings("unchecked")
     static Map<String, Object> deepMergeDefaults(
         Map<String, Object> existing,
         Map<String, Object> defaults
     ) {
+        return deepMergeDefaults(existing, defaults, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> deepMergeDefaults(
+        Map<String, Object> existing,
+        Map<String, Object> defaults,
+        boolean isRoot
+    ) {
         var merged = new LinkedHashMap<String, Object>(existing);
         for (var entry : defaults.entrySet()) {
             var key = entry.getKey();
-            if (Versioning.isMetadataKey(key)) continue;
+            if (isRoot && Versioning.isMetadataKey(key)) continue;
             var defaultVal = entry.getValue();
             if (!merged.containsKey(key) || merged.get(key) == null) {
                 merged.put(key, defaultVal);
@@ -169,7 +178,8 @@ final class ResourceDeployer {
                        && defaultVal instanceof Map<?, ?> defaultSub) {
                 merged.put(key, deepMergeDefaults(
                     (Map<String, Object>) existingSub,
-                    (Map<String, Object>) defaultSub
+                    (Map<String, Object>) defaultSub,
+                    false
                 ));
             }
         }

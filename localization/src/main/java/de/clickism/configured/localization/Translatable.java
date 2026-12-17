@@ -49,7 +49,7 @@ public interface Translatable extends LocalizationKey {
      * @param args arguments for placeholder substitution
      * @return the localized string, or empty if missing
      */
-    default Optional<String> getOptional(Object... args) {
+    default @NotNull Optional<String> getOptional(Object... args) {
         return localization().getOptional(this, args);
     }
 
@@ -59,7 +59,7 @@ public interface Translatable extends LocalizationKey {
      * @param params map of parameter names to values
      * @return the localized string, or empty if missing
      */
-    default Optional<String> getOptional(@NotNull Map<String, ?> params) {
+    default @NotNull Optional<String> getOptional(@NotNull Map<String, ?> params) {
         return localization().getOptional(this, params);
     }
 

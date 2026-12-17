@@ -245,4 +245,25 @@ public class YamlSaveLoadTests {
         assertEquals(defaultServer, rPrimary.get());
         assertEquals(servers.get(), rServers.get());
     }
+
+    @Test
+    public void testNestedMapInListArraysAndControlCharKeys() throws Exception {
+        var yaml = YamlFormat.yaml();
+
+        // Maps inside lists have string-normalized keys
+        var parsed = yaml.read(new java.io.StringReader("items:\n  - 1: one\n    true: yes_val\n"));
+        @SuppressWarnings("unchecked")
+        var items = (List<Map<String, Object>>) parsed.get("items");
+        assertEquals("one", items.get(0).get("1"));
+        assertEquals("yes_val", items.get(0).get("true"));
+
+        // Java arrays serialize as valid YAML sequences and round-trip
+        var entries = new java.util.LinkedHashMap<String, de.clickism.configured.format.WriteNode>();
+        entries.put("arr", de.clickism.configured.format.WriteNode.Value.of(new String[]{"alpha", "beta"}));
+        entries.put("line\nbreak\0nul", de.clickism.configured.format.WriteNode.Value.of("ok"));
+        var serialized = yaml.writeToString(de.clickism.configured.format.WriteNode.Section.of(entries));
+        var roundTripped = yaml.read(new java.io.StringReader(serialized));
+        assertEquals(List.of("alpha", "beta"), roundTripped.get("arr"));
+        assertEquals("ok", roundTripped.get("line\nbreak\0nul"));
+    }
 }

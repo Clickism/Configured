@@ -67,7 +67,8 @@ public class Config extends ConfigSection {
      * @return a new Config instance
      * @throws IllegalArgumentException if no format is found for the extension
      */
-    public static Config of(@NotNull String filePath) {
+    public static @NotNull Config of(@NotNull String filePath) {
+        Objects.requireNonNull(filePath, "filePath must not be null");
         var format = ConfigFormatProvider.getFormat(filePath, ConfigFormatProvider.getCallerClass());
         return of(filePath, format);
     }
@@ -79,7 +80,8 @@ public class Config extends ConfigSection {
      * @return a new Config instance
      * @throws IllegalArgumentException if no format is found for the extension
      */
-    public static Config of(@NotNull Path path) {
+    public static @NotNull Config of(@NotNull Path path) {
+        Objects.requireNonNull(path, "path must not be null");
         var format = ConfigFormatProvider.getFormat(path.toString(), ConfigFormatProvider.getCallerClass());
         return of(path, format);
     }
@@ -91,7 +93,8 @@ public class Config extends ConfigSection {
      * @param format   the format to use
      * @return a new Config instance
      */
-    public static Config of(@NotNull String filePath, @NotNull ConfigFormat format) {
+    public static @NotNull Config of(@NotNull String filePath, @NotNull ConfigFormat format) {
+        Objects.requireNonNull(filePath, "filePath must not be null");
         return new Config(new File(filePath), format);
     }
 
@@ -102,7 +105,8 @@ public class Config extends ConfigSection {
      * @param format the format to use
      * @return a new Config instance
      */
-    public static Config of(@NotNull Path path, @NotNull ConfigFormat format) {
+    public static @NotNull Config of(@NotNull Path path, @NotNull ConfigFormat format) {
+        Objects.requireNonNull(path, "path must not be null");
         return new Config(path.toFile(), format);
     }
 
@@ -113,7 +117,8 @@ public class Config extends ConfigSection {
      * @param format the format to use
      * @return a new Config instance
      */
-    public static Config of(@NotNull File file, @NotNull ConfigFormat format) {
+    public static @NotNull Config of(@NotNull File file, @NotNull ConfigFormat format) {
+        Objects.requireNonNull(file, "file must not be null");
         return new Config(file, format);
     }
 
@@ -125,7 +130,7 @@ public class Config extends ConfigSection {
      * @return the current value
      */
     public <T> @NotNull T get(@NotNull ConfigOption<T> option) {
-        return option.get();
+        return Objects.requireNonNull(option, "option must not be null").get();
     }
 
     /**
@@ -136,7 +141,7 @@ public class Config extends ConfigSection {
      * @return the current value, or null
      */
     public <T> @Nullable T getOrNull(@NotNull ConfigOption<T> option) {
-        return option.getOrNull();
+        return Objects.requireNonNull(option, "option must not be null").getOrNull();
     }
 
     /**
@@ -148,7 +153,7 @@ public class Config extends ConfigSection {
      * @return this Config instance
      */
     public <T> Config set(@NotNull ConfigOption<T> option, @Nullable T value) {
-        option.set(value);
+        Objects.requireNonNull(option, "option must not be null").set(value);
         return this;
     }
 
@@ -159,7 +164,7 @@ public class Config extends ConfigSection {
      * @return this Config instance
      */
     public Config reset(@NotNull ConfigOption<?> option) {
-        option.reset();
+        Objects.requireNonNull(option, "option must not be null").reset();
         return this;
     }
 
@@ -403,7 +408,7 @@ public class Config extends ConfigSection {
      * @return this Config instance
      */
     public Config configureFormat(@NotNull Consumer<ConfigFormat> configurator) {
-        configurator.accept(format);
+        Objects.requireNonNull(configurator, "configurator must not be null").accept(format);
         return this;
     }
 

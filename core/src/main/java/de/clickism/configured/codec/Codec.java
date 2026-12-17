@@ -99,10 +99,12 @@ public interface Codec<T> {
      * @param <R>  the mapped type
      * @return a new codec for type {@code R}
      */
-    default <R> Codec<R> map(
+    default <R> @NotNull Codec<R> map(
         @NotNull Function<T, R> to,
         @NotNull Function<R, T> from
     ) {
+        Objects.requireNonNull(to, "to function must not be null");
+        Objects.requireNonNull(from, "from function must not be null");
         return of(
             raw -> {
                 var decoded = this.decode(raw);

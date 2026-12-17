@@ -91,7 +91,10 @@ final class ConfigIO {
             var root = buildRootWriteNode(config, policies, savedOptions);
             config.format().write(file, root);
 
-            config.versioning().manualVersion().ifPresent(config::setSavedVersion);
+            config.versioning().manualVersion().ifPresent(version -> {
+                config.setSavedVersion(version);
+                config.setSavedSourceHash(null);
+            });
 
             var bus = config.sectionEventBus();
             for (var option : savedOptions) {
@@ -155,7 +158,7 @@ final class ConfigIO {
 
     /**
      * Recursively converts a raw map into an insertion-ordered {@code Map<String, Object>}
-     * with stringified keys so downstream lookups and codecs see consistent map types.
+     * with string keys (including maps nested inside lists) so lookups and codecs see consistent types.
      */
     static Map<String, Object> normalizeMap(@Nullable Map<?, ?> raw) {
         if (raw == null || raw.isEmpty()) {
@@ -164,14 +167,23 @@ final class ConfigIO {
         var result = new LinkedHashMap<String, Object>(raw.size());
         for (var entry : raw.entrySet()) {
             var key = String.valueOf(entry.getKey());
-            var value = entry.getValue();
-            if (value instanceof Map<?, ?> nested) {
-                result.put(key, normalizeMap(nested));
-            } else {
-                result.put(key, value);
-            }
+            result.put(key, normalizeValue(entry.getValue()));
         }
         return result;
+    }
+
+    private static @Nullable Object normalizeValue(@Nullable Object value) {
+        if (value instanceof Map<?, ?> nested) {
+            return normalizeMap(nested);
+        }
+        if (value instanceof List<?> list) {
+            var normalized = new ArrayList<>(list.size());
+            for (var item : list) {
+                normalized.add(normalizeValue(item));
+            }
+            return normalized;
+        }
+        return value;
     }
 
     /**

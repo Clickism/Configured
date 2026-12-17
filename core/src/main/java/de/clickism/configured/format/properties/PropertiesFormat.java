@@ -322,17 +322,25 @@ public class PropertiesFormat extends ConfigFormat {
 
     /**
      * Sets the key-value separator written between keys and values (default {@code "="}).
-     * Must consist of {@code '='} or {@code ':'} with optional surrounding spaces (e.g. {@code " = "}, {@code ": "}).
+     * Must be {@code '='} or {@code ':'} with optional spaces or tabs around it (e.g. {@code " = "}, {@code ": "}).
      *
      * @param separator the separator string
      * @return this PropertiesFormat instance
      */
     public PropertiesFormat separator(@NotNull String separator) {
         Objects.requireNonNull(separator, "separator must not be null");
-        var trimmed = separator.trim();
-        if (!trimmed.equals("=") && !trimmed.equals(":")) {
+        int start = 0;
+        int end = separator.length();
+        while (start < end && (separator.charAt(start) == ' ' || separator.charAt(start) == '\t')) {
+            start++;
+        }
+        while (end > start && (separator.charAt(end - 1) == ' ' || separator.charAt(end - 1) == '\t')) {
+            end--;
+        }
+        var core = separator.substring(start, end);
+        if (!core.equals("=") && !core.equals(":")) {
             throw new IllegalArgumentException(
-                "Separator must be '=' or ':' with optional spaces, got: \"" + separator + "\""
+                "Separator must be '=' or ':' with optional spaces or tabs, got: \"" + separator + "\""
             );
         }
         this.separator = separator;
@@ -483,9 +491,9 @@ public class PropertiesFormat extends ConfigFormat {
             }
             return;
         }
-        if (value instanceof Collection<?>) {
+        if (value instanceof Collection<?> || value.getClass().isArray()) {
             throw new IOException(
-                "PropertiesFormat does not support list/collection values (key: '" + fullKey + "'); use YAML or JSON instead."
+                "PropertiesFormat does not support list or array values (key: '" + fullKey + "'); use YAML or JSON instead."
             );
         }
         sb.append(escapeKey(fullKey))

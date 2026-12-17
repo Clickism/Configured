@@ -7,9 +7,11 @@
 package de.clickism.configured.event;
 
 import de.clickism.configured.ConfigOption;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -29,7 +31,14 @@ public class ConfigEventBus {
      * @param type    the event type
      * @param <T>     the type of the config option
      */
-    public <T> void registerHandler(ConfigOption<T> option, ConfigEventHandler<T> handler, ConfigEventType type) {
+    public <T> void registerHandler(
+        @NotNull ConfigOption<T> option,
+        @NotNull ConfigEventHandler<T> handler,
+        @NotNull ConfigEventType type
+    ) {
+        Objects.requireNonNull(option, "option must not be null");
+        Objects.requireNonNull(handler, "handler must not be null");
+        Objects.requireNonNull(type, "type must not be null");
         handlers
             .computeIfAbsent(option, k -> new ConcurrentHashMap<>())
             .computeIfAbsent(type, k -> new CopyOnWriteArrayList<>())
@@ -43,9 +52,12 @@ public class ConfigEventBus {
      * @param value  the value associated with the event
      * @param types  the event types to trigger
      */
-    public void trigger(ConfigOption<?> option, Object value, ConfigEventType... types) {
+    public void trigger(@NotNull ConfigOption<?> option, @NotNull Object value, @NotNull ConfigEventType... types) {
+        Objects.requireNonNull(option, "option must not be null");
+        Objects.requireNonNull(value, "value must not be null");
+        Objects.requireNonNull(types, "types must not be null");
         for (var type : types) {
-            triggerSingle(option, value, type);
+            triggerSingle(option, value, Objects.requireNonNull(type, "event type must not be null"));
         }
     }
 
@@ -70,7 +82,9 @@ public class ConfigEventBus {
      * @param option the config option
      * @param type   the event type
      */
-    public void clearHandlers(ConfigOption<?> option, ConfigEventType type) {
+    public void clearHandlers(@NotNull ConfigOption<?> option, @NotNull ConfigEventType type) {
+        Objects.requireNonNull(option, "option must not be null");
+        Objects.requireNonNull(type, "type must not be null");
         var byType = handlers.get(option);
         if (byType != null) {
             byType.remove(type);
@@ -82,7 +96,8 @@ public class ConfigEventBus {
      *
      * @param option the config option
      */
-    public void clearHandlers(ConfigOption<?> option) {
+    public void clearHandlers(@NotNull ConfigOption<?> option) {
+        Objects.requireNonNull(option, "option must not be null");
         handlers.remove(option);
     }
 

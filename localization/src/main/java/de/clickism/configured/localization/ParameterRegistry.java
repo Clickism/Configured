@@ -11,14 +11,18 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Thread-safe registry caching parameter names declared via {@link Parameters} on enum {@link LocalizationKey}s.
+ * Thread-safe cache of parameter names declared via {@link Parameters} on enum {@link LocalizationKey}s.
  */
 public final class ParameterRegistry {
     private static final String[] EMPTY = new String[0];
-    private static final ConcurrentHashMap<Class<?>, Map<LocalizationKey, String[]>> CACHE = new ConcurrentHashMap<>();
+    private static final ClassValue<Map<LocalizationKey, String[]>> CACHE = new ClassValue<>() {
+        @Override
+        protected Map<LocalizationKey, String[]> computeValue(@NotNull Class<?> type) {
+            return scanEnumClass(type);
+        }
+    };
 
     private ParameterRegistry() {}
 
@@ -33,31 +37,42 @@ public final class ParameterRegistry {
         if (!(key instanceof Enum<?> enumKey)) {
             return EMPTY;
         }
-        var paramsByKey = CACHE.computeIfAbsent(enumKey.getDeclaringClass(), ParameterRegistry::scanEnumClass);
+        var paramsByKey = CACHE.get(enumKey.getDeclaringClass());
         var params = paramsByKey.get(key);
         return params == null || params.length == 0 ? EMPTY : params.clone();
     }
 
     /**
      * Scans all enum constants in {@code enumClass} for {@link Parameters} annotations
-     * and returns an immutable lookup map.
+     * without calling {@code setAccessible(true)}, avoiding module access errors on Java 17+.
      */
     private static Map<LocalizationKey, String[]> scanEnumClass(Class<?> enumClass) {
+        var constants = enumClass.getEnumConstants();
+        if (constants == null || constants.length == 0) {
+            return Map.of();
+        }
+        var constantsByName = new HashMap<String, LocalizationKey>(constants.length);
+        for (var constant : constants) {
+            if (constant instanceof Enum<?> enumConstant && constant instanceof LocalizationKey key) {
+                constantsByName.put(enumConstant.name(), key);
+            }
+        }
+        if (constantsByName.isEmpty()) {
+            return Map.of();
+        }
         var result = new HashMap<LocalizationKey, String[]>();
         for (var field : enumClass.getDeclaredFields()) {
-            if (!field.isEnumConstant() || !field.isAnnotationPresent(Parameters.class)) {
+            if (!field.isEnumConstant()) {
                 continue;
             }
-            field.setAccessible(true);
-            try {
-                if (field.get(null) instanceof LocalizationKey key) {
-                    var names = field.getAnnotation(Parameters.class).value();
-                    if (names.length > 0) {
-                        result.put(key, names.clone());
-                    }
-                }
-            } catch (IllegalAccessException ignored) {
-                // Skip inaccessible enum constant
+            var annotation = field.getAnnotation(Parameters.class);
+            if (annotation == null) {
+                continue;
+            }
+            var key = constantsByName.get(field.getName());
+            var names = annotation.value();
+            if (key != null && names.length > 0) {
+                result.put(key, names.clone());
             }
         }
         return Map.copyOf(result);

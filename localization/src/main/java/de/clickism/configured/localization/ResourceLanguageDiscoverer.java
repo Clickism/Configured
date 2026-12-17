@@ -15,8 +15,6 @@ import java.net.JarURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.Function;
@@ -224,29 +222,7 @@ final class ResourceLanguageDiscoverer {
         Set<String> languages,
         Set<Path> scannedDirs
     ) {
-        try {
-            var uri = toUri(url);
-            try {
-                var path = Path.of(uri).toAbsolutePath().normalize();
-                if (Files.isDirectory(path) && scannedDirs.add(path)) {
-                    scanDirectory(path, pattern, languages);
-                }
-            } catch (FileSystemNotFoundException e) {
-                try (var fs = FileSystems.newFileSystem(uri, Map.of())) {
-                    var path = Path.of(uri).toAbsolutePath().normalize();
-                    if (Files.isDirectory(path) && scannedDirs.add(path)) {
-                        scanDirectory(path, pattern, languages);
-                    }
-                } catch (FileSystemAlreadyExistsException alreadyExists) {
-                    var path = Path.of(uri).toAbsolutePath().normalize();
-                    if (Files.isDirectory(path) && scannedDirs.add(path)) {
-                        scanDirectory(path, pattern, languages);
-                    }
-                }
-            }
-        } catch (Exception e) {
-            Configured.LOGGER.log(Level.FINE, "Could not scan NIO resource URL: " + url, e);
-        }
+        scanNioPath(url, "", pattern, languages, scannedDirs);
     }
 
     private static void scanNioRoot(
@@ -255,16 +231,47 @@ final class ResourceLanguageDiscoverer {
         Set<String> languages,
         Set<Path> scannedDirs
     ) {
+        scanNioPath(location, pattern.baseDir(), pattern, languages, scannedDirs);
+    }
+
+    /**
+     * Scans a directory inside an NIO {@link FileSystem} backed by {@code url}, mounting the
+     * filesystem on demand if it is not already open and resolving an optional {@code subPath}.
+     */
+    private static void scanNioPath(
+        URL url,
+        String subPath,
+        ResourcePattern pattern,
+        Set<String> languages,
+        Set<Path> scannedDirs
+    ) {
         try {
-            var uri = toUri(location);
-            var root = Path.of(uri);
-            var target = (pattern.baseDir().isEmpty() ? root : root.resolve(pattern.baseDir()))
-                .toAbsolutePath().normalize();
-            if (Files.isDirectory(target) && scannedDirs.add(target)) {
-                scanDirectory(target, pattern, languages);
+            var uri = toUri(url);
+            try {
+                scanResolvedNioDir(Path.of(uri), subPath, pattern, languages, scannedDirs);
+            } catch (FileSystemNotFoundException e) {
+                try (var fs = FileSystems.newFileSystem(uri, Map.of())) {
+                    scanResolvedNioDir(Path.of(uri), subPath, pattern, languages, scannedDirs);
+                } catch (FileSystemAlreadyExistsException alreadyExists) {
+                    scanResolvedNioDir(Path.of(uri), subPath, pattern, languages, scannedDirs);
+                }
             }
         } catch (Exception e) {
-            Configured.LOGGER.log(Level.FINE, "Could not scan NIO code source root: " + location, e);
+            Configured.LOGGER.log(Level.FINE, "Could not scan NIO resource URL: " + url, e);
+        }
+    }
+
+    private static void scanResolvedNioDir(
+        Path root,
+        String subPath,
+        ResourcePattern pattern,
+        Set<String> languages,
+        Set<Path> scannedDirs
+    ) throws IOException {
+        var target = (subPath.isEmpty() ? root : root.resolve(subPath))
+            .toAbsolutePath().normalize();
+        if (Files.isDirectory(target) && scannedDirs.add(target)) {
+            scanDirectory(target, pattern, languages);
         }
     }
 
@@ -304,28 +311,21 @@ final class ResourceLanguageDiscoverer {
         }
     }
 
+    /**
+     * Converts a {@code file:} URL to a normalized local {@link Path}.
+     */
     private static Path toFilePath(URL url) throws URISyntaxException {
-        try {
-            return Path.of(toUri(url)).toAbsolutePath().normalize();
-        } catch (IllegalArgumentException e) {
-            var decoded = URLDecoder.decode(url.getPath(), StandardCharsets.UTF_8);
-            return Path.of(decoded).toAbsolutePath().normalize();
-        }
+        return Path.of(toUri(url)).toAbsolutePath().normalize();
     }
 
+    /**
+     * Converts {@code url} to a {@link URI}, falling back to encoding raw spaces if needed.
+     */
     private static URI toUri(URL url) throws URISyntaxException {
         try {
             return url.toURI();
         } catch (URISyntaxException e) {
-            return new URI(
-                url.getProtocol(),
-                url.getUserInfo(),
-                url.getHost(),
-                url.getPort(),
-                url.getPath(),
-                url.getQuery(),
-                url.getRef()
-            );
+            return new URI(url.toExternalForm().replace(" ", "%20"));
         }
     }
 

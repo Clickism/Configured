@@ -4,6 +4,8 @@
  * See LICENSE.md for details.
  */
 
+import java.util.concurrent.Callable
+
 plugins {
     `maven-publish`
     signing
@@ -50,5 +52,10 @@ mavenJava.pom {
 }
 
 signing {
+    setRequired(Callable {
+        gradle.taskGraph.allTasks.any {
+            it.name.startsWith("publish") && !it.name.endsWith("ToMavenLocal")
+        }
+    })
     sign(mavenJava)
 }

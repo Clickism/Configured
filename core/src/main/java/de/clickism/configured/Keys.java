@@ -10,23 +10,35 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 /**
- * Keys record for primary and alternative keys used in {@link ConfigOption}.
+ * Primary and alternative keys used to look up a {@link ConfigOption} or {@link ConfigSection}.
  *
  * <p>
- * The primary key is the main identifier for a configuration option,
- * while alternative keys provide backward compatibility or backup options.
+ * The primary key is the main name written to the config file. Alternative keys are checked
+ * on load for backward compatibility when a key has been renamed.
  * </p>
  *
- * @param primary      The primary key.
- * @param alternatives The alternative keys.
+ * @param primary      the primary key
+ * @param alternatives the alternative keys
  */
 public record Keys(
-    String primary,
-    List<String> alternatives
+    @NotNull String primary,
+    @NotNull List<String> alternatives
 ) implements Iterable<String> {
+    /**
+     * Creates a Keys record, validating non-null inputs and copying the alternatives list.
+     *
+     * @param primary      the primary key
+     * @param alternatives the alternative keys
+     */
+    public Keys {
+        Objects.requireNonNull(primary, "primary must not be null");
+        alternatives = List.copyOf(Objects.requireNonNull(alternatives, "alternatives must not be null"));
+    }
+
     @Override
     public @NotNull Iterator<String> iterator() {
         return Stream.concat(
@@ -36,12 +48,13 @@ public record Keys(
     }
 
     /**
-     * Creates a new Keys instance with additional alternative keys layered on top of the existing ones.
+     * Returns a new Keys instance with extra alternative keys added after the existing ones.
      *
-     * @param alternatives the additional alternative keys to add
+     * @param alternatives the extra alternative keys to add
      * @return a new Keys instance with the combined alternative keys
      */
-    public Keys layer(List<String> alternatives) {
+    public @NotNull Keys layer(@NotNull List<String> alternatives) {
+        Objects.requireNonNull(alternatives, "alternatives must not be null");
         return new Keys(primary,
             Stream.concat(
                 this.alternatives.stream(),

@@ -315,4 +315,123 @@ public class ConfigTests {
 
         assertEquals(List.of("save:5", "load:5", "change:5", "change:10", "save:10"), events);
     }
+
+    @Test
+    public void testChildAppendDefaultsNullDisablesInheritedFormatter(@TempDir Path tempDir) throws Exception {
+        var file = tempDir.resolve("defaults_disable.properties");
+        var config = Config.of(file);
+        config.appendDefaults();
+        config.option("root_opt", 1).description("Root option");
+
+        var child = config.section("child").appendDefaults(null);
+        child.option("child_opt", 2).description("Child option");
+        var grandChild = child.section("grand");
+        grandChild.option("grand_opt", 3).description("Grand option");
+
+        config.save();
+        var content = Files.readString(file);
+        assertTrue(content.contains("Default: 1"), content);
+        assertFalse(content.contains("Default: 2"), content);
+        assertFalse(content.contains("Default: 3"), content);
+    }
+
+    @Test
+    public void testReadOnlyDynamicSectionViewRejectsMutations(@TempDir Path tempDir) throws Exception {
+        var file = tempDir.resolve("dynamic_ro.properties");
+        Files.writeString(file, "nested.value=42\n");
+        var config = Config.of(file).load();
+
+        var view = config.getSection("nested").orElseThrow();
+        assertEquals(42, view.getInt("value"));
+        assertThrows(UnsupportedOperationException.class, () -> view.option("x", 1));
+        assertThrows(UnsupportedOperationException.class, () -> view.section("sub"));
+        assertThrows(UnsupportedOperationException.class, () -> view.description("desc"));
+        assertThrows(UnsupportedOperationException.class, () -> view.header("hdr"));
+        assertThrows(UnsupportedOperationException.class, () -> view.footer("ftr"));
+        assertThrows(UnsupportedOperationException.class, () -> view.appendDefaults());
+        assertThrows(UnsupportedOperationException.class, () -> view.alternativeKey("alt"));
+    }
+
+    @Test
+    public void testNestedMetadataKeysPreservedInAsMapUnregisteredAndMerge(@TempDir Path tempDir) throws Exception {
+        var file = tempDir.resolve("nested_meta.properties");
+        Files.writeString(file, """
+            _version=1
+            schema._version=99
+            schema._source_hash=abc123
+            schema.name=test
+            """);
+
+        var config = Config.of(file).version(1);
+        var schema = config.section("schema");
+        config.load();
+
+        // Root asMap excludes root metadata keys
+        assertFalse(config.asMap(Codecs.RAW).containsKey("_version"));
+        // Nested section asMap preserves nested _version and _source_hash
+        var nestedMap = schema.asMap(Codecs.RAW);
+        assertEquals(99L, nestedMap.get("_version"));
+        assertEquals("abc123", nestedMap.get("_source_hash"));
+        assertEquals("test", nestedMap.get("name"));
+
+        // Re-saving preserves unregistered nested metadata keys
+        config.save();
+        var reloaded = Config.of(file).load();
+        assertEquals(99, reloaded.getInt("schema._version"));
+        assertEquals("abc123", reloaded.getString("schema._source_hash"));
+
+        // deepMergeDefaults skips root metadata keys but merges nested ones
+        var merged = ResourceDeployer.deepMergeDefaults(
+            Map.of("schema", Map.of("name", "user")),
+            Map.of("_version", 2, "schema", Map.of("_version", 7, "name", "default"))
+        );
+        assertFalse(merged.containsKey("_version"));
+        @SuppressWarnings("unchecked")
+        var mergedSchema = (Map<String, Object>) merged.get("schema");
+        assertEquals(7, mergedSchema.get("_version"));
+        assertEquals("user", mergedSchema.get("name"));
+    }
+
+    @Test
+    public void testCustomCodecNeverReceivesNullOnLoad(@TempDir Path tempDir) {
+        var file = tempDir.resolve("null_value.kv");
+        var customFormat = new TestKeyValueFormat() {
+            @Override
+            public Map<String, Object> read(java.io.Reader reader) {
+                var map = new LinkedHashMap<String, Object>();
+                map.put("strict", null);
+                return map;
+            }
+        };
+        var strictCodec = new de.clickism.configured.codec.Codec<String>() {
+            @Override
+            public String decode(Object raw) {
+                if (raw == null) throw new AssertionError("Codec.decode must not be called with null");
+                return raw.toString();
+            }
+
+            @Override
+            public Object encode(String value) {
+                return value;
+            }
+        };
+        var config = Config.of(file, customFormat);
+        var opt = config.option("strict", "fallback", strictCodec);
+        config.save(); // create file
+        config.load();
+        assertEquals("fallback", opt.get());
+    }
+
+    @Test
+    public void testManualVersionSaveClearsStaleSourceHash(@TempDir Path tempDir) throws Exception {
+        var file = tempDir.resolve("stale_hash.properties");
+        Files.writeString(file, "_source_hash=deadbeef12345678\nname=Alice\n");
+
+        var config = Config.of(file).load();
+        assertEquals(Optional.of("deadbeef12345678"), config.savedSourceHash());
+
+        config.version(2).save();
+        assertEquals(Optional.of(2), config.savedVersion());
+        assertTrue(config.savedSourceHash().isEmpty());
+    }
 }

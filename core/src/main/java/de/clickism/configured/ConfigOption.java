@@ -158,9 +158,12 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      *
      * @param raw the raw value
      * @return the decoded value
-     * @throws CodecException if decoding fails
+     * @throws CodecException if decoding fails or {@code raw} is null
      */
-    public @NotNull T decode(Object raw) throws CodecException {
+    public @NotNull T decode(@NotNull Object raw) throws CodecException {
+        if (raw == null) {
+            throw new CodecException("Raw value must not be null");
+        }
         return codec.decode(raw);
     }
 
@@ -169,9 +172,12 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      *
      * @param value the value to encode
      * @return the encoded value
-     * @throws CodecException if encoding fails
+     * @throws CodecException if encoding fails or {@code value} is null
      */
     public @NotNull Object encode(@NotNull T value) throws CodecException {
+        if (value == null) {
+            throw new CodecException("Value must not be null");
+        }
         return codec.encode(value);
     }
 
@@ -315,6 +321,8 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
      * @return this option
      */
     public ConfigOption<T> on(@NotNull ConfigEventType event, @NotNull ConfigEventHandler<T> handler) {
+        Objects.requireNonNull(event, "event must not be null");
+        Objects.requireNonNull(handler, "handler must not be null");
         if (eventBus == null) {
             Configured.LOGGER.warning("ConfigOption '" + path + "' is not attached to a Config. Cannot add event handler.");
             return this;
@@ -376,6 +384,16 @@ public class ConfigOption<T> extends HeaderFooter<ConfigOption<T>> {
             if (!rawMap.containsKey(candidate)) continue;
             var isPrimary = candidate.equals(generatedKeys.primary());
             var rawValue = rawMap.get(candidate);
+            if (rawValue == null) {
+                if (isPrimary) {
+                    Configured.LOGGER.log(
+                        Level.WARNING,
+                        "Invalid value for option \"" + path + "\" (value is null), using default value!"
+                    );
+                    return candidate;
+                }
+                continue;
+            }
             try {
                 var decoded = codec.decode(rawValue);
                 if (!isPrimary) {

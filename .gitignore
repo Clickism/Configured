@@ -11,3 +11,4 @@ build/
 !**/src/*/resources/**
 
 **/run/**
+**/logs/**

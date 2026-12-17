@@ -16,6 +16,7 @@ import de.clickism.configured.Versioning;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -37,6 +38,8 @@ public final class ConfigOptionArgument {
         @NotNull Config config,
         @NotNull SuggestionsBuilder builder
     ) {
+        Objects.requireNonNull(config, "config must not be null");
+        Objects.requireNonNull(builder, "builder must not be null");
         String remaining = builder.getRemainingLowerCase();
         for (ConfigOption<?> option : config.registeredOptions()) {
             String key = option.fullKey();
@@ -62,6 +65,11 @@ public final class ConfigOptionArgument {
         @NotNull Config config,
         @NotNull String key
     ) throws CommandSyntaxException {
+        Objects.requireNonNull(config, "config must not be null");
+        Objects.requireNonNull(key, "key must not be null");
+        if (Versioning.isMetadataKey(key)) {
+            throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.literalIncorrect().create(key);
+        }
         var option = config.findOption(key);
         if (option.isEmpty()) {
             throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.literalIncorrect().create(key);

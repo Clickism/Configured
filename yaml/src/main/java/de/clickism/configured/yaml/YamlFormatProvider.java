@@ -10,13 +10,16 @@ import de.clickism.configured.format.ConfigFormat;
 import de.clickism.configured.format.ConfigFormatProvider;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Locale;
+
 /**
- * Config yaml provider for YAML.
+ * Config format provider for YAML.
  */
 public class YamlFormatProvider extends ConfigFormatProvider {
     @Override
-    public @Nullable ConfigFormat getFormatFor(String extension) {
-        return switch (extension) {
+    public @Nullable ConfigFormat getFormatFor(@Nullable String extension) {
+        if (extension == null) return null;
+        return switch (extension.toLowerCase(Locale.ROOT)) {
             case "yaml", "yml" -> YamlFormat.yaml();
             default -> null;
         };

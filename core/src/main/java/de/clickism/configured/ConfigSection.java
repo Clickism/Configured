@@ -31,6 +31,7 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
     private final ConfigPath path;
     private final @Nullable ConfigSection parent;
     private final ConfigEventBus eventBus;
+    private final boolean readOnly;
     private final Set<String> alternativeKeys = new LinkedHashSet<>();
 
     private final Map<String, ConfigOption<?>> options = new LinkedHashMap<>();
@@ -42,6 +43,7 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
 
     private @Nullable String description;
     private @Nullable DefaultFormatter defaultFormatter;
+    private boolean defaultFormatterSet;
 
     /**
      * Creates a root section (used by {@link Config}).
@@ -52,23 +54,33 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
         this.path = ConfigPath.ROOT;
         this.parent = null;
         this.eventBus = Objects.requireNonNull(eventBus, "eventBus must not be null");
+        this.readOnly = false;
     }
 
     /**
      * Creates a nested registered child section under {@code parent}.
      */
-    private ConfigSection(@NotNull String key, @NotNull ConfigSection parent) {
+    private ConfigSection(@NotNull String key, @NotNull ConfigSection parent, boolean readOnly) {
         this.parent = Objects.requireNonNull(parent, "parent must not be null");
         this.path = parent.path.child(Objects.requireNonNull(key, "key must not be null"));
         this.eventBus = parent.eventBus;
+        this.readOnly = readOnly;
     }
 
     /**
      * Creates a read-only dynamic section view backed by an already-loaded raw map.
      */
     private ConfigSection(@NotNull String key, @NotNull ConfigSection parent, @NotNull Map<String, Object> rawData) {
-        this(key, parent);
+        this(key, parent, true);
         this.rawData = Collections.unmodifiableMap(new LinkedHashMap<>(rawData));
+    }
+
+    private void requireMutable() {
+        if (readOnly) {
+            throw new UnsupportedOperationException(
+                "Section \"" + path + "\" is a read-only view; register it with section(...) to modify it"
+            );
+        }
     }
 
     /**
@@ -120,7 +132,8 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @param <T>          the value type
      * @return the created option
      */
-    public <T> ConfigOption<T> option(@NotNull String key, @NotNull T defaultValue, @NotNull Codec<T> codec) {
+    public <T> @NotNull ConfigOption<T> option(@NotNull String key, @NotNull T defaultValue, @NotNull Codec<T> codec) {
+        requireMutable();
         var option = new ConfigOption<>(path.child(key), defaultValue, codec, eventBus);
         var formatter = effectiveDefaultFormatter();
         if (formatter != null) {
@@ -256,7 +269,8 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @param key the section key
      * @return the child section
      */
-    public ConfigSection section(@NotNull String key) {
+    public @NotNull ConfigSection section(@NotNull String key) {
+        requireMutable();
         Objects.requireNonNull(key, "key must not be null");
         var existing = sections.get(key);
         if (existing != null) {
@@ -265,7 +279,7 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
         if (options.containsKey(key)) {
             throw new IllegalArgumentException("Option with key \"" + path.child(key) + "\" already exists");
         }
-        var child = new ConfigSection(key, this);
+        var child = new ConfigSection(key, this, false);
         sections.put(key, child);
         entryOrder.add(key);
         return child;
@@ -276,7 +290,7 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      *
      * @return unmodifiable set of all registered options
      */
-    public Set<ConfigOption<?>> registeredOptions() {
+    public @NotNull Set<ConfigOption<?>> registeredOptions() {
         return collectRegisteredOptions();
     }
 
@@ -286,7 +300,8 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @param fullKey the full key path
      * @return the matching option, or empty if not found
      */
-    public Optional<ConfigOption<?>> findOption(@NotNull String fullKey) {
+    public @NotNull Optional<ConfigOption<?>> findOption(@NotNull String fullKey) {
+        Objects.requireNonNull(fullKey, "fullKey must not be null");
         for (var option : registeredOptions()) {
             if (option.fullKey().equals(fullKey)) {
                 return Optional.of(option);
@@ -307,6 +322,8 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @throws CodecException         if the value cannot be decoded
      */
     public <T> @NotNull T get(@NotNull String key, @NotNull Codec<T> codec) {
+        Objects.requireNonNull(key, "key must not be null");
+        Objects.requireNonNull(codec, "codec must not be null");
         var raw = resolveRaw(key);
         if (raw == null) {
             throw new NoSuchElementException("Missing config key: \"" + path.child(key) + "\"");
@@ -519,6 +536,7 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @return the decoded value, or {@code defaultValue}
      */
     public <T> @NotNull T getOrDefault(@NotNull String key, @NotNull T defaultValue, @NotNull Codec<T> codec) {
+        Objects.requireNonNull(defaultValue, "defaultValue must not be null");
         var value = getOrNull(key, codec);
         return value != null
             ? value
@@ -708,6 +726,8 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @return the decoded value, or null
      */
     public <T> @Nullable T getOrNull(@NotNull String key, @NotNull Codec<T> codec) {
+        Objects.requireNonNull(key, "key must not be null");
+        Objects.requireNonNull(codec, "codec must not be null");
         var raw = resolveRaw(key);
         if (raw == null) return null;
         try {
@@ -754,13 +774,15 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
     }
 
     /**
-     * Gets a child section by key or dot-path — returning a registered section if present,
-     * or a read-only dynamic view over a nested map in the loaded data.
+     * Gets a child section by key or dot-path. Returns the registered section if one exists,
+     * or a read-only view over a nested map in the loaded data. Trying to register options or
+     * change settings on a read-only view throws {@link UnsupportedOperationException}.
      *
      * @param key the section key or dot-path
-     * @return the child section, or empty if not present
+     * @return the child section, or empty if not found
      */
-    public Optional<ConfigSection> getSection(@NotNull String key) {
+    public @NotNull Optional<ConfigSection> getSection(@NotNull String key) {
+        Objects.requireNonNull(key, "key must not be null");
         var registered = sections.get(key);
         if (registered != null) {
             return Optional.of(registered);
@@ -788,6 +810,7 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @return true if present in loaded data
      */
     public boolean contains(@NotNull String key) {
+        Objects.requireNonNull(key, "key must not be null");
         return resolveRaw(key) != null;
     }
 
@@ -796,24 +819,26 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      *
      * @return unmodifiable set of loaded keys
      */
-    public Set<String> keys() {
+    public @NotNull Set<String> keys() {
         return rawData.keySet();
     }
 
     /**
-     * Decodes all entries in this section's loaded data (excluding internal metadata keys
-     * {@link Config#VERSION_KEY} and {@link Config#SOURCE_HASH_KEY}) into an insertion-ordered map.
-     * Entries that fail decoding are logged and skipped.
+     * Decodes all entries in this section's loaded data into a map in file order.
+     * At the root config level, internal metadata keys ({@link Config#VERSION_KEY} and
+     * {@link Config#SOURCE_HASH_KEY}) are skipped. Entries that fail to decode are logged and skipped.
      *
      * @param valueCodec the codec for values
      * @param <V>        the value type
      * @return map of decoded entries
      */
-    public <V> Map<String, V> asMap(@NotNull Codec<V> valueCodec) {
+    public <V> @NotNull Map<String, V> asMap(@NotNull Codec<V> valueCodec) {
+        Objects.requireNonNull(valueCodec, "valueCodec must not be null");
         var result = new LinkedHashMap<String, V>();
+        var isRoot = path.isRoot();
         for (var entry : rawData.entrySet()) {
             var entryKey = entry.getKey();
-            if (Versioning.isMetadataKey(entryKey)) continue;
+            if (isRoot && Versioning.isMetadataKey(entryKey)) continue;
             var raw = entry.getValue();
             if (raw == null) continue;
             try {
@@ -829,14 +854,14 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
     }
 
     /**
-     * Decodes all entries in this section's loaded data into an insertion-ordered map
+     * Decodes all entries in this section's loaded data into a map in file order
      * using the built-in codec for {@code valueType}.
      *
      * @param valueType the value class
      * @param <V>       the value type
      * @return map of decoded entries
      */
-    public <V> Map<String, V> asMap(@NotNull Class<V> valueType) {
+    public <V> @NotNull Map<String, V> asMap(@NotNull Class<V> valueType) {
         return asMap(Codecs.of(valueType));
     }
 
@@ -873,7 +898,8 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @param key the alternative key
      * @return this section
      */
-    public ConfigSection alternativeKey(@NotNull String key) {
+    public @NotNull ConfigSection alternativeKey(@NotNull String key) {
+        requireMutable();
         if (path.isRoot()) {
             throw new IllegalStateException("Root config cannot have alternative keys");
         }
@@ -887,7 +913,7 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @param keys the alternative keys
      * @return this section
      */
-    public ConfigSection alternativeKeys(@NotNull Collection<String> keys) {
+    public @NotNull ConfigSection alternativeKeys(@NotNull Collection<String> keys) {
         Objects.requireNonNull(keys, "keys must not be null");
         for (var alt : keys) {
             alternativeKey(alt);
@@ -910,11 +936,24 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      * @param description the description
      * @return this section
      */
-    public ConfigSection description(@Nullable String description) {
+    public @NotNull ConfigSection description(@Nullable String description) {
+        requireMutable();
         this.description = description != null
             ? description.trim()
             : null;
         return this;
+    }
+
+    @Override
+    public ConfigSection header(@Nullable String header) {
+        requireMutable();
+        return super.header(header);
+    }
+
+    @Override
+    public ConfigSection footer(@Nullable String footer) {
+        requireMutable();
+        return super.footer(footer);
     }
 
     /**
@@ -922,18 +961,22 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
      *
      * @return this section
      */
-    public ConfigSection appendDefaults() {
+    public @NotNull ConfigSection appendDefaults() {
         return appendDefaults(DefaultFormatter.block());
     }
 
     /**
      * Appends default values to options created in this section (and its subsections) using the given formatter.
+     * Pass {@code null} to turn off default value comments for this section and its subsections,
+     * even if a parent section has them enabled.
      *
      * @param formatter the formatter, or null to disable
      * @return this section
      */
-    public ConfigSection appendDefaults(@Nullable DefaultFormatter formatter) {
+    public @NotNull ConfigSection appendDefaults(@Nullable DefaultFormatter formatter) {
+        requireMutable();
         this.defaultFormatter = formatter;
+        this.defaultFormatterSet = true;
         return this;
     }
 
@@ -960,11 +1003,11 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
     }
 
     /**
-     * Resolves the active {@link DefaultFormatter} for options in this section, inheriting from
-     * ancestor sections if not explicitly set on this section.
+     * Returns the active {@link DefaultFormatter} for options in this section, inheriting from
+     * parent sections unless explicitly set (including set to null to disable) on this section.
      */
     private @Nullable DefaultFormatter effectiveDefaultFormatter() {
-        if (defaultFormatter != null) return defaultFormatter;
+        if (defaultFormatterSet) return defaultFormatter;
         return parent != null
             ? parent.effectiveDefaultFormatter()
             : null;
@@ -1069,15 +1112,16 @@ public class ConfigSection extends HeaderFooter<ConfigSection> {
 
     /**
      * Appends unregistered non-null entries from {@code rawData} into {@code entries}, skipping
-     * internal metadata keys, registered entries, and migrated alternative keys.
+     * root metadata keys, registered entries, and migrated alternative keys.
      */
     private void appendUnregisteredEntries(Map<String, WriteNode> entries) {
         var currentMigrated = migratedKeys;
+        var isRoot = path.isRoot();
         for (var entry : rawData.entrySet()) {
             var entryKey = entry.getKey();
             var value = entry.getValue();
             if (value == null) continue;
-            if (Versioning.isMetadataKey(entryKey)) continue;
+            if (isRoot && Versioning.isMetadataKey(entryKey)) continue;
             if (options.containsKey(entryKey) || sections.containsKey(entryKey)) continue;
             if (currentMigrated.contains(entryKey)) continue;
             var node = ConfigIO.rawToWriteNode(value);

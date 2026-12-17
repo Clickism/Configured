@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Abstract base class for configuration file formats (e.g., Properties, YAML, JSON, JSONC).
@@ -43,8 +44,8 @@ public abstract class ConfigFormat {
      * @return the parsed data map (empty map if input is empty)
      * @throws Exception if an error occurs while parsing
      */
-    public abstract Map<String, Object> read(
-        Reader reader
+    public abstract @NotNull Map<String, Object> read(
+        @NotNull Reader reader
     ) throws Exception;
 
     /**
@@ -55,8 +56,8 @@ public abstract class ConfigFormat {
      * @throws Exception if an error occurs while serializing
      */
     public abstract void write(
-        Writer writer,
-        WriteNode.Section root
+        @NotNull Writer writer,
+        @NotNull WriteNode.Section root
     ) throws Exception;
 
     /**
@@ -67,6 +68,7 @@ public abstract class ConfigFormat {
      * @throws Exception if an error occurs while reading or parsing
      */
     public @NotNull Map<String, Object> read(@NotNull File file) throws Exception {
+        Objects.requireNonNull(file, "file must not be null");
         return read(file.toPath());
     }
 
@@ -78,6 +80,7 @@ public abstract class ConfigFormat {
      * @throws Exception if an error occurs while reading or parsing
      */
     public @NotNull Map<String, Object> read(@NotNull Path path) throws Exception {
+        Objects.requireNonNull(path, "path must not be null");
         try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
             return read(reader);
         }
@@ -92,6 +95,7 @@ public abstract class ConfigFormat {
      * @throws Exception if an error occurs while reading or parsing
      */
     public @NotNull Map<String, Object> read(@NotNull InputStream inputStream) throws Exception {
+        Objects.requireNonNull(inputStream, "inputStream must not be null");
         return read(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
     }
 
@@ -103,6 +107,7 @@ public abstract class ConfigFormat {
      * @throws Exception if an error occurs while writing
      */
     public void write(@NotNull File file, @NotNull WriteNode.Section root) throws Exception {
+        Objects.requireNonNull(file, "file must not be null");
         write(file.toPath(), root);
     }
 
@@ -114,6 +119,8 @@ public abstract class ConfigFormat {
      * @throws Exception if an error occurs while writing
      */
     public void write(@NotNull Path path, @NotNull WriteNode.Section root) throws Exception {
+        Objects.requireNonNull(path, "path must not be null");
+        Objects.requireNonNull(root, "root must not be null");
         try (var writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
             write(writer, root);
         }
@@ -127,6 +134,7 @@ public abstract class ConfigFormat {
      * @throws Exception if an error occurs while serializing
      */
     public @NotNull String writeToString(@NotNull WriteNode.Section root) throws Exception {
+        Objects.requireNonNull(root, "root must not be null");
         var writer = new StringWriter();
         write(writer, root);
         return writer.toString();

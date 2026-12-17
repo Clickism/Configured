@@ -25,6 +25,7 @@ public interface LocalizationKey {
      * @return a new {@link LocalizationKey}
      */
     static @NotNull LocalizationKey of(@NotNull String key) {
+        Objects.requireNonNull(key, "key must not be null");
         return new LocalizationKey() {
             @Override
             public @NotNull String key() {
@@ -46,7 +47,12 @@ public interface LocalizationKey {
      * @return a new {@link LocalizationKey}
      */
     static @NotNull LocalizationKey of(@NotNull String key, @NotNull String... parameters) {
+        Objects.requireNonNull(key, "key must not be null");
+        Objects.requireNonNull(parameters, "parameters must not be null");
         var copy = parameters.clone();
+        for (int i = 0; i < copy.length; i++) {
+            Objects.requireNonNull(copy[i], "parameter name at index " + i + " must not be null");
+        }
         return new LocalizationKey() {
             @Override
             public @NotNull String key() {

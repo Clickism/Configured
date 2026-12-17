@@ -231,6 +231,25 @@ class CommandAdapterTests {
         assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("config set mode IMPOSSIBLE", source));
         // Invalid UUID
         assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("config set id not-a-uuid", source));
+
+        // Null CodecException message does not throw NullPointerException
+        config.option("null_err", "ok", Codecs.STRING.map(
+            v -> { throw new CodecException((String) null); },
+            v -> v
+        ));
+        var nullErrDispatcher = new CommandDispatcher<TestSource>();
+        nullErrDispatcher.register(new TestCommandAdapter(config).add(new SetCommand<>()).buildRoot());
+        var nullMsgErr = assertThrows(
+            CommandSyntaxException.class,
+            () -> nullErrDispatcher.execute("config set null_err bad", source)
+        );
+        assertNotNull(nullMsgErr.getMessage());
+
+        // Root metadata keys are rejected by get as well as set
+        config.option("_version", 1);
+        var metaDispatcher = new CommandDispatcher<TestSource>();
+        metaDispatcher.register(new TestCommandAdapter(config).add(new GetCommand<>()).buildRoot());
+        assertThrows(CommandSyntaxException.class, () -> metaDispatcher.execute("config get _version", source));
     }
 
     @Test

@@ -11,6 +11,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Format-independent tree representation passed to {@link ConfigFormat} when writing configuration files.
@@ -43,6 +44,8 @@ public sealed interface WriteNode permits WriteNode.Section, WriteNode.Value {
          * @param comments comment metadata for this section
          */
         public Section {
+            Objects.requireNonNull(entries, "entries must not be null");
+            Objects.requireNonNull(comments, "comments must not be null");
             entries = Collections.unmodifiableMap(new LinkedHashMap<>(entries));
         }
 
@@ -67,6 +70,16 @@ public sealed interface WriteNode permits WriteNode.Section, WriteNode.Value {
         @NotNull Object encodedValue,
         @NotNull CommentMeta comments
     ) implements WriteNode {
+        /**
+         * Creates a value node, verifying that both value and comments are non-null.
+         *
+         * @param encodedValue the format-safe encoded value
+         * @param comments     comment metadata for this value
+         */
+        public Value {
+            Objects.requireNonNull(encodedValue, "encodedValue must not be null");
+            Objects.requireNonNull(comments, "comments must not be null");
+        }
         /**
          * Creates a value node with empty comments.
          *

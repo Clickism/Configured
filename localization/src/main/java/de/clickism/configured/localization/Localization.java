@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -27,22 +28,22 @@ import java.util.stream.Collectors;
 public class Localization {
     private final Function<String, File> fileGenerator;
     private final ConfigFormat format;
-    private final Set<String> registeredKeys = new LinkedHashSet<>();
+    private final Set<String> registeredKeys = new CopyOnWriteArraySet<>();
 
-    private String parameterFormat = "{%s}";
-    private @Nullable String fallbackLanguage;
-    private @Nullable String language;
+    private volatile String parameterFormat = "{%s}";
+    private volatile @Nullable String fallbackLanguage;
+    private volatile @Nullable String language;
 
-    private volatile @Nullable Config config;
-    private volatile @Nullable Config fallbackConfig;
+    private volatile LoadedConfigs loaded = LoadedConfigs.EMPTY;
 
-    private @Nullable Versioning versioning;
-    private DeployPolicy deployPolicy = DeployPolicy.MERGE_ON_UPDATE;
-    private @Nullable ResourceProvider resourceProvider;
+    private volatile @Nullable Versioning versioning;
+    private volatile DeployPolicy deployPolicy = DeployPolicy.MERGE_ON_UPDATE;
+    private volatile @Nullable ResourceProvider resourceProvider;
     private volatile @Nullable Set<String> availableLanguages;
 
     /**
      * Creates a new Localization instance with the given file generator and format.
+     * The passed {@code format} is used as-is without modifying its settings.
      *
      * @param fileGenerator function mapping a language code to its file on disk
      * @param format        format used to read and write localization files
@@ -50,34 +51,35 @@ public class Localization {
     public Localization(@NotNull Function<String, File> fileGenerator, @NotNull ConfigFormat format) {
         this.fileGenerator = Objects.requireNonNull(fileGenerator, "fileGenerator must not be null");
         this.format = Objects.requireNonNull(format, "format must not be null");
-        this.format.separateConfigOptions(false);
     }
 
     /**
-     * Creates a new Localization instance, inferring the {@link ConfigFormat} from the file extension
-     * returned by {@code pathGenerator}.
+     * Creates a new Localization instance, guessing the {@link ConfigFormat} from the file extension
+     * returned by {@code pathGenerator}. Disables blank lines between keys on the inferred format.
      *
      * @param pathGenerator function mapping a language code to a file path
      * @return a new Localization instance
      * @throws IllegalArgumentException if no format is found for the file extension
      */
-    public static Localization of(@NotNull Function<String, String> pathGenerator) {
+    public static @NotNull Localization of(@NotNull Function<String, String> pathGenerator) {
         Objects.requireNonNull(pathGenerator, "pathGenerator must not be null");
         var format = ConfigFormatProvider.getFormat(
             pathGenerator.apply("en_US"),
             ConfigFormatProvider.getCallerClass()
         );
+        format.separateConfigOptions(false);
         return of(pathGenerator, format);
     }
 
     /**
      * Creates a new Localization instance with the given path generator and format.
+     * The passed {@code format} is used as-is without modifying its settings.
      *
      * @param pathGenerator function mapping a language code to a file path
      * @param format        format used for localization files
      * @return a new Localization instance
      */
-    public static Localization of(@NotNull Function<String, String> pathGenerator, @NotNull ConfigFormat format) {
+    public static @NotNull Localization of(@NotNull Function<String, String> pathGenerator, @NotNull ConfigFormat format) {
         Objects.requireNonNull(pathGenerator, "pathGenerator must not be null");
         return new Localization(pathGenerator.andThen(File::new), format);
     }
@@ -220,25 +222,25 @@ public class Localization {
     }
 
     /**
-     * Automatically discovers all language codes bundled as classpath resources matching the
+     * Finds all language codes bundled as classpath resources matching the
      * configured {@link #resourceProvider(Class, Function)}.
      * <p>
-     * Works with filesystem resource directories, packaged JAR archives (including JARs without
-     * explicit directory entries), and custom NIO filesystems. Can be called before {@link #load}
-     * (for example, to populate a configuration option's description with supported languages).
+     * Works with local resource directories, packaged JAR files (including JARs without
+     * directory entries), and custom NIO filesystems. Safe to call before {@link #load}
+     * (for example, to list supported languages in a config option description).
      *
-     * @return an unmodifiable, alphabetically sorted set of discovered language codes,
-     *         or an empty set if no resource provider is configured or no matching resources exist
+     * @return an unmodifiable, alphabetically sorted set of found language codes,
+     *         or an empty set if no resource provider is set or no matching resources exist
      */
     public @NotNull Set<String> availableLanguages() {
-        var provider = resourceProvider;
+        var provider = this.resourceProvider;
         if (provider == null) {
             return Set.of();
         }
-        var cached = availableLanguages;
+        var cached = this.availableLanguages;
         if (cached == null) {
             cached = ResourceLanguageDiscoverer.discover(provider.clazz(), provider.pathGenerator());
-            availableLanguages = cached;
+            this.availableLanguages = cached;
         }
         return cached;
     }
@@ -249,10 +251,17 @@ public class Localization {
      *
      * @param parameterFormat format string containing {@code %s} for the parameter name
      * @return this Localization instance
+     * @throws IllegalArgumentException if {@code parameterFormat} is invalid or does not substitute the parameter name
      */
     public Localization parameterFormat(@NotNull String parameterFormat) {
         Objects.requireNonNull(parameterFormat, "parameterFormat must not be null");
-        String.format(parameterFormat, "param");
+        var sampleA = String.format(parameterFormat, "a");
+        var sampleB = String.format(parameterFormat, "b");
+        if (sampleA.equals(sampleB)) {
+            throw new IllegalArgumentException(
+                "parameterFormat must include a %s placeholder for the parameter name, got: \"" + parameterFormat + "\""
+            );
+        }
         this.parameterFormat = parameterFormat;
         return this;
     }
@@ -296,7 +305,11 @@ public class Localization {
      */
     public <T extends Enum<T> & LocalizationKey> Localization registerKeysFor(@NotNull Class<T> enumClass) {
         Objects.requireNonNull(enumClass, "enumClass must not be null");
-        for (var constant : enumClass.getEnumConstants()) {
+        var constants = enumClass.getEnumConstants();
+        if (constants == null) {
+            throw new IllegalArgumentException("Expected an enum class, got: " + enumClass.getName());
+        }
+        for (var constant : constants) {
             registerKey(constant);
         }
         return this;
@@ -333,21 +346,25 @@ public class Localization {
      * @return this Localization instance
      */
     public Localization load(LoadPolicy... policies) {
-        fallbackConfig = null;
-        if (language == null) {
-            if (fallbackLanguage == null) {
+        var activeLanguage = this.language;
+        var fallback = this.fallbackLanguage;
+        if (activeLanguage == null) {
+            if (fallback == null) {
                 Configured.LOGGER.warning("No language or fallback language set for localization!");
-                config = null;
+                this.loaded = LoadedConfigs.EMPTY;
                 return this;
             }
             Configured.LOGGER.warning("No language code specified for localization, using fallback language...");
-            language = fallbackLanguage;
+            activeLanguage = fallback;
+            this.language = fallback;
         }
 
-        config = loadLanguageConfig(language, policies);
-        if (fallbackLanguage != null && !fallbackLanguage.equals(language)) {
-            fallbackConfig = loadLanguageConfig(fallbackLanguage, policies);
+        var primary = loadLanguageConfig(activeLanguage, policies);
+        Config fallbackCfg = null;
+        if (fallback != null && !fallback.equals(activeLanguage)) {
+            fallbackCfg = loadLanguageConfig(fallback, policies);
         }
+        this.loaded = new LoadedConfigs(primary, fallbackCfg);
         return this;
     }
 
@@ -356,8 +373,8 @@ public class Localization {
      *
      * @return the primary language config
      */
-    public Optional<Config> config() {
-        return Optional.ofNullable(config);
+    public @NotNull Optional<Config> config() {
+        return Optional.ofNullable(loaded.primary());
     }
 
     /**
@@ -365,8 +382,8 @@ public class Localization {
      *
      * @return the fallback language config
      */
-    public Optional<Config> fallbackConfig() {
-        return Optional.ofNullable(fallbackConfig);
+    public @NotNull Optional<Config> fallbackConfig() {
+        return Optional.ofNullable(loaded.fallback());
     }
 
     /**
@@ -555,14 +572,18 @@ public class Localization {
      */
     private Config loadLanguageConfig(@NotNull String lang, LoadPolicy... policies) {
         var langConfig = Config.of(fileGenerator.apply(lang), format);
-        if (versioning != null) {
-            langConfig.versioning(versioning);
+        var currentVersioning = this.versioning;
+        if (currentVersioning != null) {
+            langConfig.versioning(currentVersioning);
         }
         var hasBundledResource = false;
-        if (resourceProvider != null) {
-            var resourcePath = resourceProvider.pathGenerator().apply(lang);
-            langConfig.deployFrom(resourceProvider.clazz(), resourcePath, deployPolicy);
-            hasBundledResource = resourceProvider.clazz().getResource(resourcePath) != null;
+        var provider = this.resourceProvider;
+        if (provider != null) {
+            var resourcePath = provider.pathGenerator().apply(lang);
+            if (resourcePath != null) {
+                langConfig.deployFrom(provider.clazz(), resourcePath, deployPolicy);
+                hasBundledResource = provider.clazz().getResource(resourcePath) != null;
+            }
         }
         if (!hasBundledResource) {
             for (var key : registeredKeys) {
@@ -577,14 +598,15 @@ public class Localization {
      * to the fallback config if absent.
      */
     private @Nullable String resolveRawString(@NotNull String key) {
-        var primary = config;
+        var current = this.loaded;
+        var primary = current.primary();
         if (primary != null) {
             var value = readString(primary, key);
             if (value != null) {
                 return value;
             }
         }
-        var fallback = fallbackConfig;
+        var fallback = current.fallback();
         if (fallback != null) {
             return readString(fallback, key);
         }
@@ -613,6 +635,10 @@ public class Localization {
      */
     private static List<String> splitLines(String text) {
         return List.of(text.split("\\r?\\n", -1));
+    }
+
+    private record LoadedConfigs(@Nullable Config primary, @Nullable Config fallback) {
+        static final LoadedConfigs EMPTY = new LoadedConfigs(null, null);
     }
 
     private record ResourceProvider(Class<?> clazz, Function<String, String> pathGenerator) {}

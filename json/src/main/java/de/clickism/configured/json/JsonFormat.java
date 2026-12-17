@@ -19,9 +19,11 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
+import java.lang.reflect.Array;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * JSON and JSONC (JSON with comments) format for configuration files.
@@ -39,12 +41,13 @@ public class JsonFormat extends ConfigFormat {
      * @param type the JSON flavor
      */
     public JsonFormat(@NotNull JsonType type) {
-        this.type = type;
+        this.type = Objects.requireNonNull(type, "type must not be null");
         if (type == JsonType.JSON) {
             writeComments(false);
             separateConfigOptions(false);
         }
         this.gson = new GsonBuilder()
+            .disableHtmlEscaping()
             .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
             .create();
     }
@@ -70,16 +73,27 @@ public class JsonFormat extends ConfigFormat {
     @Override
     @SuppressWarnings("unchecked")
     public @NotNull Map<String, Object> read(@NotNull Reader reader) throws IOException {
+        Objects.requireNonNull(reader, "reader must not be null");
         try {
             var jsonReader = new JsonReader(reader);
             jsonReader.setLenient(type == JsonType.JSONC);
-            if (jsonReader.peek() == JsonToken.END_DOCUMENT) {
+            var token = jsonReader.peek();
+            if (token == JsonToken.END_DOCUMENT) {
                 return new LinkedHashMap<>();
             }
+            if (token != JsonToken.BEGIN_OBJECT) {
+                throw new IOException("Expected JSON object at root, got: " + token);
+            }
             Map<String, Object> map = gson.fromJson(jsonReader, Map.class);
+            var trailing = jsonReader.peek();
+            if (trailing != JsonToken.END_DOCUMENT) {
+                throw new IOException("Unexpected trailing content after root JSON object: " + trailing);
+            }
             return map != null
                 ? map
                 : new LinkedHashMap<>();
+        } catch (IOException e) {
+            throw e;
         } catch (Exception e) {
             throw new IOException(
                 "Failed to read JSON config (expected " + type.name() + "): " + e.getMessage(),
@@ -90,6 +104,8 @@ public class JsonFormat extends ConfigFormat {
 
     @Override
     public void write(@NotNull Writer writer, @NotNull WriteNode.Section root) throws IOException {
+        Objects.requireNonNull(writer, "writer must not be null");
+        Objects.requireNonNull(root, "root must not be null");
         var sb = new StringBuilder();
         sb.append("{\n");
         writeHeader(sb, root.comments().header(), 1);
@@ -173,6 +189,21 @@ public class JsonFormat extends ConfigFormat {
                 sb.append(childPad);
                 writeJsonValue(sb, it.next(), indent + 1);
                 if (it.hasNext()) sb.append(',');
+                sb.append('\n');
+            }
+            sb.append(indentString(indent)).append(']');
+        } else if (value != null && value.getClass().isArray()) {
+            int length = Array.getLength(value);
+            if (length == 0) {
+                sb.append("[]");
+                return;
+            }
+            sb.append("[\n");
+            var childPad = indentString(indent + 1);
+            for (int i = 0; i < length; i++) {
+                sb.append(childPad);
+                writeJsonValue(sb, Array.get(value, i), indent + 1);
+                if (i + 1 < length) sb.append(',');
                 sb.append('\n');
             }
             sb.append(indentString(indent)).append(']');

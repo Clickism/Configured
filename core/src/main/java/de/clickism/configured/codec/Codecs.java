@@ -112,14 +112,19 @@ public interface Codecs {
      * @param <E>       the enum type
      * @return an enum codec
      */
-    static <E extends Enum<E>> Codec<E> enumOf(@NotNull Class<E> enumClass) {
+    static <E extends Enum<E>> @NotNull Codec<E> enumOf(@NotNull Class<E> enumClass) {
+        Objects.requireNonNull(enumClass, "enumClass must not be null");
+        var constants = enumClass.getEnumConstants();
+        if (constants == null) {
+            throw new IllegalArgumentException("Expected an enum class, got: " + enumClass.getName());
+        }
         return Codec.of(
             raw -> {
                 if (enumClass.isInstance(raw)) {
                     return enumClass.cast(raw);
                 }
                 if (raw instanceof String name) {
-                    for (E constant : enumClass.getEnumConstants()) {
+                    for (E constant : constants) {
                         var constantName = constant.name();
                         if (constantName.equals(name) || constantName.equalsIgnoreCase(name)) {
                             return constant;
@@ -142,7 +147,8 @@ public interface Codecs {
      * @param <E>          the element type
      * @return a list codec
      */
-    static <E> Codec<List<E>> listOf(@NotNull Codec<E> elementCodec) {
+    static <E> @NotNull Codec<List<E>> listOf(@NotNull Codec<E> elementCodec) {
+        Objects.requireNonNull(elementCodec, "elementCodec must not be null");
         return Codec.of(
             raw -> {
                 if (!(raw instanceof Collection<?> collection)) {
@@ -151,6 +157,9 @@ public interface Codecs {
                 var result = new ArrayList<E>(collection.size());
                 var index = 0;
                 for (var element : collection) {
+                    if (element == null) {
+                        throw new CodecException("List element at index " + index + " must not be null");
+                    }
                     try {
                         result.add(elementCodec.decode(element));
                     } catch (CodecException e) {
@@ -166,6 +175,9 @@ public interface Codecs {
                 var encoded = new ArrayList<>(list.size());
                 var index = 0;
                 for (var element : list) {
+                    if (element == null) {
+                        throw new CodecException("List element at index " + index + " must not be null");
+                    }
                     try {
                         encoded.add(elementCodec.encode(element));
                     } catch (CodecException e) {
@@ -237,17 +249,25 @@ public interface Codecs {
                 // Use LinkedHashMap to preserve insertion order
                 var result = new LinkedHashMap<K, V>(map.size());
                 for (var entry : map.entrySet()) {
+                    var rawKey = entry.getKey();
+                    var rawValue = entry.getValue();
+                    if (rawKey == null) {
+                        throw new CodecException("Map key must not be null");
+                    }
+                    if (rawValue == null) {
+                        throw new CodecException("Map value for key '" + rawKey + "' must not be null");
+                    }
                     // Decode key
                     K key;
                     try {
-                        key = decodeMapKey(keyCodec, entry.getKey());
+                        key = decodeMapKey(keyCodec, rawKey);
                     } catch (CodecException e) {
-                        throw new CodecException("Invalid map key '" + entry.getKey() + "': " + e.getMessage(), e);
+                        throw new CodecException("Invalid map key '" + rawKey + "': " + e.getMessage(), e);
                     }
                     // Decode value
                     V value;
                     try {
-                        value = valueCodec.decode(entry.getValue());
+                        value = valueCodec.decode(rawValue);
                     } catch (CodecException e) {
                         throw new CodecException("Invalid map value for key '" + key + "': " + e.getMessage(), e);
                     }
@@ -258,19 +278,27 @@ public interface Codecs {
             map -> {
                 var encoded = new LinkedHashMap<>(map.size());
                 for (var entry : map.entrySet()) {
+                    var key = entry.getKey();
+                    var value = entry.getValue();
+                    if (key == null) {
+                        throw new CodecException("Map key must not be null");
+                    }
+                    if (value == null) {
+                        throw new CodecException("Map value for key '" + key + "' must not be null");
+                    }
                     // Encode key
                     Object encodedKey;
                     try {
-                        encodedKey = keyCodec.encode(entry.getKey());
+                        encodedKey = keyCodec.encode(key);
                     } catch (CodecException e) {
-                        throw new CodecException("Failed to encode map key '" + entry.getKey() + "': " + e.getMessage(), e);
+                        throw new CodecException("Failed to encode map key '" + key + "': " + e.getMessage(), e);
                     }
                     // Encode value
                     Object encodedValue;
                     try {
-                        encodedValue = valueCodec.encode(entry.getValue());
+                        encodedValue = valueCodec.encode(value);
                     } catch (CodecException e) {
-                        throw new CodecException("Failed to encode map value for key '" + entry.getKey() + "': " + e.getMessage(), e);
+                        throw new CodecException("Failed to encode map value for key '" + key + "': " + e.getMessage(), e);
                     }
                     encoded.put(encodedKey, encodedValue);
                 }
@@ -337,7 +365,8 @@ public interface Codecs {
      * @throws IllegalArgumentException if no built-in codec exists for the given class
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    static <T> Codec<T> of(@NotNull Class<T> clazz) {
+    static <T> @NotNull Codec<T> of(@NotNull Class<T> clazz) {
+        Objects.requireNonNull(clazz, "clazz must not be null");
         // Handle primitive types and their wrappers
         if (clazz == String.class) return (Codec<T>) STRING;
         if (clazz == Boolean.class || clazz == boolean.class) return (Codec<T>) BOOLEAN;
@@ -382,15 +411,17 @@ public interface Codecs {
     }
 
     /**
-     * Infers a built-in codec from an example value (i.e: a config option's default value).
+     * Infers a built-in codec from an example value (such as a config option's default value).
      *
      * @param example the non-null example value
      * @param <T>     the target type
      * @return the inferred codec
-     * @throws IllegalArgumentException if {@code example} is null or has no built-in codec
+     * @throws NullPointerException     if {@code example} is null
+     * @throws IllegalArgumentException if {@code example} has no built-in codec
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    static <T> Codec<T> inferredFrom(@NotNull T example) {
+    static <T> @NotNull Codec<T> inferredFrom(@NotNull T example) {
+        Objects.requireNonNull(example, "example must not be null");
         if (example instanceof Enum<?> enumValue) {
             return (Codec<T>) enumOf((Class<? extends Enum>) enumValue.getDeclaringClass());
         }
